@@ -1,0 +1,189 @@
+import asyncio
+import hashlib
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock
+
+import pytest
+
+FOUNDER = 1001
+APPROVALS = "http://dashboard.test/approvals"
+
+
+def _route():
+    from hermes_cli import aura_telegram as bridge
+    return bridge.FounderRoute(FOUNDER, APPROVALS)
+
+
+@pytest.fixture
+def ledger(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    from hermes_cli import aura_ledger
+    assert aura_ledger._path().parent == tmp_path / "state"
+    return aura_ledger
+
+
+def test_snapshot(ledger, tmp_path, monkeypatch):
+    path = tmp_path / "quote.pdf"
+    data = b"%PDF-1.7\n%%EOF"
+    path.write_bytes(data)
+    row = ledger.create_request("Quote", "Final", "sales", path)
+    path.unlink()
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "profiles" / "sales"))
+    assert ledger.list_requests() == [row]
+    assert row["filename"] == path.name
+    assert row["sha256"] == hashlib.sha256(data).hexdigest()
+    assert ledger.read_pdf(row["id"]) == data
+    with sqlite3.connect(ledger._path()) as db:
+        db.execute("UPDATE requests SET pdf=x'00'")
+    db.close()
+    with pytest.raises(ValueError):
+        ledger.read_pdf(row["id"])
+    with pytest.raises(ValueError):
+        ledger.decide(row["id"], "approved", "", "web")
+
+
+def test_versions(ledger):
+    first = ledger.create_request("Title", "A", "sales")
+    second = ledger.create_request("Title", "B", "sales", supersedes=first["id"])
+    assert second["supersedes"] == first["id"]
+    assert second["version"] == 2 and first["id"] != second["id"]
+    assert ledger.get_request(first["id"])["status"] == "superseded"
+    with pytest.raises(ValueError):
+        ledger.create_request("Title", "C", "sales", supersedes=first["id"])
+    with pytest.raises(ValueError):
+        ledger.decide(first["id"], "approved", "", "web")
+    for action in ("pending", "allow", "superseded", None):
+        with pytest.raises(ValueError):
+            ledger.decide(second["id"], action, "", "web")
+    decision = ledger.decide(second["id"], "revision", "Sửa", "web")
+    third = ledger.create_request("Title", "C", "sales", supersedes=second["id"])
+    assert third["version"] == 3 and third["status"] == "pending"
+    assert ledger.get_request(second["id"]) == decision
+    assert decision["decision_note"] == "Sửa" and decision["decided_at"] >= second["created"]
+
+
+def test_race(ledger):
+    key = ledger.create_request("Title", "A", "sales")["id"]
+
+    def click(channel):
+        try:
+            return ledger.decide(key, "approved" if channel == "web" else "rejected", "", channel)
+        except ValueError:
+            return None
+
+    with ThreadPoolExecutor(4) as pool:
+        winners = list(filter(None, pool.map(click, ["web", "telegram"] * 4)))
+    assert winners == [ledger.get_request(key)]
+
+
+@pytest.mark.parametrize("channel", ["web", "telegram"])
+def test_telegram(ledger, channel):
+    from hermes_cli import aura_telegram as bridge
+
+    async def exercise():
+        founder = FOUNDER
+        route = _route()
+        bot = NS(id=901, send_message=AsyncMock(return_value=NS(message_id=73)), edit_message_text=AsyncMock())
+        app = NS(bot=bot, running=True, add_handler=lambda h: handlers.append(h))
+        handlers = []
+        other = NS(_hermes_profile_name="sales", _app=app)
+        assert bridge.install(app, other, route) is None and not handlers
+        adapter = NS(_hermes_profile_name="default", _app=app, is_connected=True, is_running=True)
+        task = bridge.install(app, adapter, route)
+        assert len(handlers) == 1
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        row = ledger.create_request("Title", "A", "sales")
+        key = row["id"]
+        await asyncio.gather(bridge.deliver_one(bot, route), bridge.deliver_one(bot, route))
+        bot.send_message.assert_awaited_once()
+        sent = bot.send_message.await_args.kwargs
+        assert sent["chat_id"] == founder and f"{APPROVALS}?id={key}" in sent["text"]
+        buttons = sent["reply_markup"].inline_keyboard[0]
+        assert len(buttons) == 3 and all(len(x.callback_data.encode()) <= 64 for x in buttons)
+        msg = NS(chat=NS(type="private", id=founder), message_id=73, from_user=NS(id=901))
+        q = NS(from_user=NS(id=founder), message=msg, data=buttons[0].callback_data, answer=AsyncMock())
+        update = NS(callback_query=q)
+        callback = handlers[0].callback
+        for obj, field, wrong in [(msg.chat, "type", "group"), (msg.chat, "id", 123), (q.from_user, "id", 123),
+                                  (msg, "message_id", 72), (msg.from_user, "id", 902), (q, "message", None)]:
+            old = getattr(obj, field)
+            setattr(obj, field, wrong)
+            await callback(update, NS(bot=bot))
+            setattr(obj, field, old)
+            assert ledger.get_request(key)["status"] == "pending"
+        if channel == "web":
+            ledger.decide(key, "approved", "OK", channel)
+        else:
+            await callback(update, NS(bot=bot))
+        await bridge.deliver_one(bot, route)
+        q.data = buttons[1].callback_data
+        await callback(update, NS(bot=bot))
+        assert ledger.get_request(key)["channel"] == channel
+        assert ledger.get_request(key)["status"] == "approved"
+        bot.edit_message_text.assert_awaited_once()
+        edit = bot.edit_message_text.await_args.kwargs
+        assert edit["message_id"] == 73 and edit["chat_id"] == founder and edit["reply_markup"] is None
+
+    asyncio.run(exercise())
+
+
+def test_uncertain_send_not_repeated(ledger):
+    from hermes_cli import aura_telegram as bridge
+    ledger.create_request("Title", "A", "sales")
+    bot = NS(send_message=AsyncMock(side_effect=TimeoutError()))
+    asyncio.run(bridge.deliver_one(bot, _route()))
+    asyncio.run(bridge.deliver_one(bot, _route()))
+    bot.send_message.assert_awaited_once()
+
+
+def test_cli(ledger, capsys):
+    import json
+    ledger.main(["--title", "Title", "--body", "A", "--profile", "sales"])
+    assert json.loads(capsys.readouterr().out) == ledger.list_requests()[0]
+
+
+def test_rate_limit_reschedules(ledger, monkeypatch):
+    from hermes_cli import aura_telegram as bridge
+    from telegram.error import RetryAfter
+    key = ledger.create_request("Title", "A", "sales")["id"]
+    monkeypatch.setenv("PTB_TIMEDELTA", "1")
+    bot = NS(send_message=AsyncMock(side_effect=[RetryAfter(3), NS(message_id=42)]))
+    asyncio.run(bridge.deliver_one(bot, _route()))
+    with ledger._db() as db:
+        row = db.execute("SELECT notified, retry_at FROM requests WHERE id=?", (key,)).fetchone()
+        assert row["notified"] is None and row["retry_at"] > 0
+    asyncio.run(bridge.deliver_one(bot, _route()))
+    bot.send_message.assert_awaited_once()
+
+
+def test_plugin_worker(ledger):
+    from hermes_cli import aura_telegram as bridge
+    from telegram import Update
+
+    async def run():
+        factories, handlers = [], []
+        bridge.register(NS(register_telegram_handler=factories.append), founder_id=str(FOUNDER),
+                        approvals_url=APPROVALS + "/")
+        ledger.create_request("Title", "A", "sales")
+        event = asyncio.Event()
+
+        async def sent(**kwargs):
+            assert kwargs["chat_id"] == FOUNDER and f"{APPROVALS}?id=" in kwargs["text"]
+            event.set()
+            return NS(message_id=7)
+
+        app = NS(bot=NS(send_message=sent), running=True, add_handler=handlers.append)
+        adapter = NS(_app=app, is_connected=True)
+        worker = factories[0](app, adapter)
+        await asyncio.wait_for(event.wait(), timeout=4)
+        for prefix in ("ea:", "sc:", "cl:", "aura:"):
+            update = Update.de_json({"update_id": 1, "callback_query": {"id": "q", "chat_instance": "0",
+                "from": {"id": FOUNDER, "is_bot": False, "first_name": "Test"}, "data": prefix}}, None)
+            assert bool(handlers[0].check_update(update)) == (prefix == "aura:")
+        app.running = False
+        await asyncio.wait_for(worker, timeout=5)
+
+    asyncio.run(run())

@@ -23,10 +23,10 @@ _LOGIN_HTML_TEMPLATE = """\
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in — Hermes Agent</title>
+<title>Đăng nhập — AURASOFT OS</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@200..900&amp;family=Oswald:wght@200..700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap">
 <style>
   :root {{
     --background-base: #170d02;
@@ -251,6 +251,16 @@ _LOGIN_HTML_TEMPLATE = """\
     margin: 0 0.6em 0.2em;
   }}
 
+  :root {{ --background-base:#f8fafc; --background:white; --foreground:#0f172a; --midground:#2563eb; --hairline:#e2e8f0; --hairline-strong:#cbd5e1 }}
+  body {{ background:#f8fafc }}
+  body,body * {{ font-family:Inter,system-ui,sans-serif!important; text-transform:none!important; letter-spacing:normal!important }}
+  main .brand {{ color:#a5682e; font-weight:700; font-size:18px }}
+  main .card {{ background:white; border:1px solid #e2e8f0; border-radius:18px; clip-path:none; box-shadow:0 12px 36px #0f172a0a }}
+  main h1 {{ font-size:28px; color:#0f172a }}
+  main .subtitle, main footer, main label {{ color:#475569 }}
+  main input,main button {{ border-radius:9px!important; clip-path:none!important }}
+  main input {{ color:#0f172a!important; background:#f8fafc!important }}
+  main button[type=submit] {{ background:#2563eb!important; color:white!important }}
   /* Selection — DS uses midground bg + background text. */
   ::selection {{
     background: var(--midground);
@@ -260,16 +270,16 @@ _LOGIN_HTML_TEMPLATE = """\
 </head>
 <body>
 <main>
-  <div class="brand">Nous<span class="dot"></span>Research</div>
+  <div class="brand">AURASOFT OS</div>
   <div class="card">
-    <h1>Sign in</h1>
-    <p class="subtitle">Choose a sign-in method to continue to the Hermes Agent dashboard.</p>
+    <h1>Đăng nhập</h1>
+    <p class="subtitle">Dùng tài khoản quản trị để vào bàn điều hành.</p>
     <div class="provider-list">
 {provider_buttons}
     </div>
   </div>
   <footer>
-    <span class="sep"></span>Public bind &middot; Auth required<span class="sep"></span>
+    <span class="sep"></span>AuraSoft · Khu vực nội bộ<span class="sep"></span>
   </footer>
 </main>
 {password_script}
@@ -286,7 +296,7 @@ _NOTICE_HTML_TEMPLATE = """\
 <title>{title}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@200..900&amp;family=Oswald:wght@200..700&amp;display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap">
 <style>
   :root {
     --background-base: #170d02;
@@ -356,7 +366,7 @@ def _render_notice_html(*, title: str, heading: str, body: str) -> str:
 
 
 _EMPTY_HTML = _render_notice_html(
-    title="Sign-in unavailable — Hermes Agent",
+    title="Sign-in unavailable — AURASOFT OS",
     heading="Sign-in unavailable",
     body=(
         "<p>This dashboard is bound to a non-loopback host but no authentication\n"
@@ -373,7 +383,7 @@ _EMPTY_HTML = _render_notice_html(
 # there is nothing to click, so the page explains the credential channel instead of
 # rendering an empty options list. {provider_names} / {note} are pre-escaped HTML.
 _TOKEN_MODE_HTML = _render_notice_html(
-    title="Token-gated dashboard — Hermes Agent",
+    title="Token-gated dashboard — AURASOFT OS",
     heading="Token-gated dashboard",
     body=(
         "<p>This deployment authenticates with a provisioned credential\n"
@@ -386,7 +396,7 @@ _TOKEN_MODE_HTML = _render_notice_html(
 # 127.0.0.1 are shared across ports (RFC 6265 §8.5), so the loopback Webapp opens strictly
 # via a ``hermes webapp`` private launch link rather than browser sign-in cookies.
 _PRIVATE_LAUNCH_HTML = _render_notice_html(
-    title="Launch-link sign-in — Hermes Agent",
+    title="Launch-link sign-in — AURASOFT OS",
     heading="Open with hermes webapp",
     body=(
         "<p>This local loopback Webapp opens through a private launch link,\n"
@@ -420,7 +430,7 @@ def render_private_launch_html(surface: str = "webapp") -> str:
 # step is done, so the tab points back to the app instead of the provider's invalid_grant error. It
 # claims no sign-in: the app has yet to redeem its one-time code at ``/auth/native/token``.
 _NATIVE_SIGN_IN_DONE_HTML = _render_notice_html(
-    title="Return to the app — Hermes Agent",
+    title="Return to the app — AURASOFT OS",
     heading="You can return to the app",
     body=(
         "<p>This browser step is already done.</p>\n"
@@ -602,20 +612,20 @@ def _render_password_form(provider, next_path: str, *, prefix: str = "") -> str:
     return (
         f'      <form class="provider-form" data-provider="{pname}" '
         f'autocomplete="on">\n'
-        f'        <div class="form-title">Sign in with {plabel}</div>\n'
+        f'        <div class="form-title" aria-label="{plabel}">Tài khoản quản trị</div>\n'
         f'        <input type="hidden" name="next" value="{safe_next}">\n'
         f'        <label class="field">\n'
-        f'          <span class="field-label">Username</span>\n'
+        f'          <span class="field-label">Tên đăng nhập</span>\n'
         f'          <input class="field-input" type="text" name="username" '
         f'autocomplete="username" autocapitalize="none" '
         f'autocorrect="off" spellcheck="false" required>\n'
         f'        </label>\n'
         f'        <label class="field">\n'
-        f'          <span class="field-label">Password</span>\n'
+        f'          <span class="field-label">Mật khẩu</span>\n'
         f'          <input class="field-input" type="password" name="password" '
         f'autocomplete="current-password" required>\n'
         f'        </label>\n'
         f'        <div class="form-error" role="alert" hidden></div>\n'
-        f'        <button class="provider-btn" type="submit">Sign in</button>\n'
+        f'        <button class="provider-btn" type="submit">Đăng nhập</button>\n'
         f'      </form>'
     )
