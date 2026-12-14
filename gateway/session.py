@@ -446,6 +446,13 @@ def build_session_context_prompt(context: SessionContext, *, redact_pii: bool = 
         )
     elif src.user_name:
         lines.append(f"**User:** {_format_untrusted_prompt_value(src.user_name)}")
+        # Keep display labels separate from the adapter's private Telegram sender.
+        if (src.platform == Platform.TELEGRAM and src.chat_type == "dm"
+                and not src.is_bot and not redact_pii and src.user_id
+                and str(src.user_id).isascii() and str(src.user_id).isdecimal()
+                and str(src.chat_id) == str(src.user_id)
+                and (not context.actor_user_id or str(context.actor_user_id) == str(src.user_id))):
+            lines.append(f"**User ID:** {_format_untrusted_prompt_value(src.user_id)}")
     elif src.user_id:
         uid = _hash_sender_id(src.user_id) if redact_pii else src.user_id
         lines.append(f"**User ID:** {_format_untrusted_prompt_value(uid)}")

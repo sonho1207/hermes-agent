@@ -826,6 +826,8 @@ class GatewayAgentCacheMixin:
             src.platform.value if src.platform else "",
             _s(src.chat_id), _s(src.thread_id), _s(src.chat_type), _s(src.chat_name), _s(src.chat_topic),
             _s(src.user_name), _s(src.user_id), _s(getattr(src, "profile", None)),
+            (bool(getattr(src, "is_bot", False)), _s(getattr(context, "actor_user_id", None)))
+            if src.platform == Platform.TELEGRAM and src.chat_type == "dm" else (),
             bool(context.shared_multi_user_session), discord_ids, discord_tools, slack_tools,
             tuple(p.value for p in context.connected_platforms),
             tuple(

@@ -3101,9 +3101,9 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
             if "\x00" in path:
                 dropped_nul = True  # never delivered, but its tag still leaves the caption
                 return
-            # is_voice only for audio: a voice-flagged image would leave the photo batch.
-            if path not in seen_paths:
-                seen_paths.add(path)
+            # Dedup on file identity, not spelling; is_voice only for audio (a voice-flagged image leaves the photos).
+            if (identity := os.path.normcase(os.path.realpath(path))) not in seen_paths:
+                seen_paths.add(identity)
                 media.append((path, has_voice_tag and os.path.splitext(path)[1].lower() in _AUDIO_EXTS))
         for match in MEDIA_TAG_CLEANUP_RE.finditer(scan_content):
             path = _normalize_media_tag_path(match.group("path"))
