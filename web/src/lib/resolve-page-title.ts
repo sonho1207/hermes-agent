@@ -34,8 +34,10 @@ export function resolvePageTitle(
 ): string {
   const normalized = pathname.replace(/\/$/, "") || "/";
   if (normalized === "/") {
-    return t.app.nav.sessions;
+    return "Tổng quan";
   }
+  if (normalized === "/approvals") return "Cần anh duyệt";
+  if (normalized === "/overview") return "Tổng quan phiên";
   const plugin = pluginTabs.find((p) => p.path === normalized);
   if (plugin) {
     return plugin.label;

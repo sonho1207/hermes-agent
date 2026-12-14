@@ -481,8 +481,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
           setAvailableThemes(
             resp.themes.map((t) => ({
               name: t.name,
-              label: t.label,
-              description: t.description,
+              label: t.name === "default" ? defaultTheme.label : t.label,
+              description: t.name === "default" ? defaultTheme.description : t.description,
               definition: t.definition,
             })),
           );

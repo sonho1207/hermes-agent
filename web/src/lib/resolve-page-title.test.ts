@@ -39,8 +39,9 @@ describe("resolvePageTitle", () => {
     expect(resolvePageTitle("/whatever", t, [])).toBe("Whatever");
   });
 
-  it("treats root as sessions and trailing slashes as equivalent", () => {
-    expect(resolvePageTitle("/", t, [])).toBe("Sessions");
+  it("labels the Aura workspace and normalizes trailing slashes", () => {
+    expect(resolvePageTitle("/", t, [])).toBe("Tổng quan");
+    expect(resolvePageTitle("/approvals", t, [])).toBe("Cần anh duyệt");
     expect(resolvePageTitle("/mcp/", t, [])).toBe("MCP");
   });
 });

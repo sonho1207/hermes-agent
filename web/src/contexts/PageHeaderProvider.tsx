@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useLocation } from "react-router";
 import { PageHeaderContext } from "./page-header-context";
+import { hidesMobileHeader, osAdminSection, showsOperationsCrumb } from "@/lib/aura-navigation";
 import { resolvePageTitle } from "@/lib/resolve-page-title";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/i18n";
@@ -50,10 +51,11 @@ export function PageHeaderProvider({
 
   return (
     <PageHeaderContext.Provider value={value}>
-      <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">
+      <div data-os-admin={osAdminSection(pathname)} className="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden">
         <header
           className={cn(
             "z-1 w-full shrink-0",
+            { "max-sm:hidden": hidesMobileHeader(pathname, afterTitle, end) },
             "box-border border-b border-current/20",
             "bg-background-base",
             // Mobile stacks title + toolbar — fixed h-14 clips content; desktop stays one row.
@@ -89,7 +91,7 @@ export function PageHeaderProvider({
                       : "truncate",
                 )}
               >
-                {displayTitle}
+                {showsOperationsCrumb(pathname) && <span className="hidden sm:inline text-slate-500 font-normal">Điều hành　/　</span>}{displayTitle}
               </h1>
               {afterTitle ? (
                 <div
