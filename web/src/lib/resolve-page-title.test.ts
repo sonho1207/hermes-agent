@@ -41,7 +41,7 @@ describe("resolvePageTitle", () => {
 
   it("labels the Aura workspace and normalizes trailing slashes", () => {
     expect(resolvePageTitle("/", t, [])).toBe("Tổng quan");
-    expect(resolvePageTitle("/approvals", t, [])).toBe("Cần anh duyệt");
+    expect(resolvePageTitle("/approvals", t, [])).toBe("Cần anh xử lý");
     expect(resolvePageTitle("/mcp/", t, [])).toBe("MCP");
   });
 });

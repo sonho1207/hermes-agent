@@ -188,7 +188,7 @@ function ChatRouteSink() {
 
 const BUILTIN_NAV_REST: NavItem[] = [
   { path: "/", label: "Tổng quan", icon: LayoutDashboard },
-  { path: "/approvals", label: "Cần anh duyệt", icon: Inbox },
+  { path: "/approvals", label: "Cần anh xử lý", icon: Inbox },
   { path: "/overview", label: "Tổng quan phiên", icon: Activity },
   { path: "/sessions", label: "Phiên làm việc", icon: MessageSquare },
   { path: "/files", label: "Tệp", icon: FolderOpen },
@@ -857,7 +857,7 @@ function ApprovalBell({ layout, slot }: { layout: BellLayout; slot: BellSlot }) 
   return (
     <NavLink
       to="/approvals"
-      aria-label="Thông báo cần anh duyệt"
+      aria-label="Thông báo cần anh xử lý"
       className="relative mx-auto flex size-9 shrink-0 items-center justify-center rounded-full hover:bg-midground/5 max-lg:mr-0"
     >
       <Bell className="size-5" />

@@ -625,7 +625,9 @@
   function KanbanPage() {
     const { t } = useI18n();
     const kanbanDialogs = useKanbanDialogs(t);
-    const [board, setBoard] = useState(() => readSelectedBoard() || null);
+    const deepTask = new URLSearchParams(window.location.search).get('task');
+    const fromActions = /^t_[a-z0-9_-]+$/i.test(deepTask || '');
+    const [board, setBoard] = useState(() => fromActions ? 'default' : readSelectedBoard() || null);
     const [boardList, setBoardList] = useState([]);      // [{slug, name, counts, ...}]
     const [showNewBoard, setShowNewBoard] = useState(false);
     const [showBoardSettings, setShowBoardSettings] = useState(false);
@@ -638,6 +640,22 @@
     // renamed the grid data to `kanbanBoard` so the more useful name
     // (`board`) belongs to the selected slug.
     const boardData = kanbanBoard;
+    const [decisionLinks,setDecisionLinks]=useState({});
+    useEffect(function(){
+      if(board!=='default')return;
+      let active=true;
+      const update=()=>SDK.fetchJSON('/api/aura/requests').then(rows=>{
+        const links={};
+        for(const row of rows){
+          const match=/^\[(t_[a-z0-9_-]+)\] /i.exec(row.title);
+          if(!match||links[match[1]]||!(/^[a-f0-9]{32}$/i.test(row.id)))continue;
+          links[match[1]]={id:row.id,profile:row.profile,status:row.status};
+        }
+        if(active)setDecisionLinks(links);
+      }).catch(()=>{if(active)setDecisionLinks({});});
+      update();const timer=setInterval(update,12000);
+      return ()=>{active=false;clearInterval(timer)};
+    },[board]);
     const setBoardData = setKanbanBoard;
     const [config, setConfig] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -650,7 +668,7 @@
     const [laneByProfile, setLaneByProfile] = useState(true);
     const [configApplied, setConfigApplied] = useState(false);
 
-    const [selectedTaskId, setSelectedTaskId] = useState(null);
+    const [selectedTaskId, setSelectedTaskId] = useState(fromActions ? deepTask : null);
     const [selectedIds, setSelectedIds] = useState(() => new Set());
     const [lastSelectedId, setLastSelectedId] = useState(null);
     const [failedIds, setFailedIds] = useState(() => new Set());
@@ -828,11 +846,16 @@
         return true;
       };
       return Object.assign({}, boardData, {
-        columns: boardData.columns.map(function (col) {
-          return Object.assign({}, col, { tasks: col.tasks.filter(filterTask) });
+        columns: boardData.columns.flatMap(function(col) {
+          if (col.name !== 'ready') return [col];
+          const waiting = t => !t.assignee && /^\[Chờ thông tin\]\s*/i.test(t.title || '');
+          return [{...col, tasks:col.tasks.filter(t=>!waiting(t))},
+            {name:'waiting_info',tasks:col.tasks.filter(waiting)}];
+        }).map(function (col) {
+          return Object.assign({}, col, { tasks: col.tasks.filter(filterTask).map(t=>board==='default'&&decisionLinks[t.id]?.profile===t.assignee ? {...t,auraDecision:decisionLinks[t.id]} : t) });
         }),
       });
-    }, [boardData, tenantFilter, assigneeFilter, search]);
+    }, [boardData, tenantFilter, assigneeFilter, search, decisionLinks, board]);
 
     // --- actions ------------------------------------------------------------
     // Performs the actual move (optimistic UI + PATCH) once any required
@@ -2959,7 +2982,7 @@
       if (!colRef.current) return undefined;
       const el = colRef.current;
       function onTouchDrop(e) {
-        if (e.detail && e.detail.status === props.column.name) {
+        if (props.column.name !== 'waiting_info' && e.detail && e.detail.status === props.column.name) {
           const taskId = e.detail.taskId;
           if (props.selectedIds && props.selectedIds.has(taskId) && props.selectedIds.size > 1 && props.onMoveSelected) {
             props.onMoveSelected(props.column.name);
@@ -3002,8 +3025,9 @@
       });
     }, [props.column, props.laneByProfile]);
 
-    const colHelp = getColumnHelp(t, props.column.name);
-    const colLabel = getColumnLabel(t, props.column.name);
+    const waiting = props.column.name === 'waiting_info';
+    const colHelp = waiting ? 'Bổ sung dữ liệu trong bình luận hoặc gửi mã thẻ qua Telegram.' : getColumnHelp(t, props.column.name);
+    const colLabel = waiting ? 'Chờ thông tin' : getColumnLabel(t, props.column.name);
 
     return h("div", {
       ref: colRef,
@@ -3012,9 +3036,9 @@
         "hermes-kanban-column",
         dragOver ? "hermes-kanban-column--drop" : "",
       ),
-      onDragOver: handleDragOver,
+      onDragOver: waiting ? undefined : handleDragOver,
       onDragLeave: handleDragLeave,
-      onDrop: handleDrop,
+      onDrop: waiting ? undefined : handleDrop,
     },
       h("div", { className: "hermes-kanban-column-header",
                  title: colHelp || "" },
@@ -3028,13 +3052,13 @@
           },
           onClick: function (e) { e.stopPropagation(); },
         }),
-        h("span", { className: cn("hermes-kanban-dot", COLUMN_DOT[props.column.name]) }),
+        h("span", { className: cn("hermes-kanban-dot", COLUMN_DOT[props.column.name]),style:waiting?{backgroundColor:"#d97706"}:undefined }),
         h("span", { className: "hermes-kanban-column-label" },
           colLabel || props.column.name),
         h("span", { className: "hermes-kanban-column-count",
                     title: `${props.column.tasks.length} task${props.column.tasks.length === 1 ? "" : "s"} in this column` },
           props.column.tasks.length),
-        h("button", {
+        !waiting && h("button", {
           type: "button",
           className: "hermes-kanban-column-add",
           title: tx(t, "createTask", "Create task in this column"),
@@ -3171,7 +3195,8 @@
     };
 
     const progress = t.progress;
-    const needsAssignee = t.status === "ready" && !t.assignee;
+    const waitInfo = t.status === 'ready' && !t.assignee && /^\[Chờ thông tin\]/i.test(t.title || '');
+    const needsAssignee = t.status === "ready" && !t.assignee && !waitInfo;
 
     return h("div", {
       ref: cardRef,
@@ -3250,7 +3275,8 @@
               : null,
           ),
           h("div", { className: "hermes-kanban-card-title" },
-            t.title || tx(i18n, "untitled", "(untitled)")),
+            (waitInfo?t.title.replace(/^\[Chờ thông tin\]\s*/i,''):t.title) || tx(i18n, "untitled", "(untitled)")),
+          t.auraDecision ? h('a',{href:'/approvals?id='+t.auraDecision.id,onClick:e=>e.stopPropagation(),onKeyDown:e=>e.stopPropagation(),style:{color:'#2563eb',fontSize:13,fontWeight:600}},({pending:'Chờ anh duyệt',approved:'Đã duyệt',rejected:'Đã từ chối',revision:'Yêu cầu sửa'})[t.auraDecision.status]||'Xem phiếu') : null,
           h("div", { className: "hermes-kanban-card-row hermes-kanban-card-meta" },
             t.assignee
               ? h("span", { className: "hermes-kanban-assignee",
