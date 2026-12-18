@@ -16,7 +16,7 @@ export default function AuraHome() {
         const rows = await fetchJSON<Work[]>("/api/aura/work", {
           signal: AbortSignal.timeout(10000),
         });
-        if (active) setTasks(rows);
+        if (active) setTasks(rows.map(t=>t.status==='ready'&&!t.assignee&&/^\[Chờ thông tin\]/i.test(t.title)?{...t,status:'waiting_info'}:t));
       } catch {
         if (active) setTasks(null);
       }
@@ -30,7 +30,7 @@ export default function AuraHome() {
   }, []);
   const blocked = tasks?.filter((t) => t.status === "blocked");
   const running = tasks?.filter((t) => t.status === "running");
-  const stats = [ ['Chờ phân loại','triage'],['Chờ xếp lịch','backlog'],['Đã lên lịch','scheduled'],['Sẵn sàng','ready'],['Đang xử lý','running'],['Đang vướng','blocked'] ];
+  const stats = [ ['Chờ phân loại','triage'],['Chờ xếp lịch','backlog'],['Đã lên lịch','scheduled'],['Sẵn sàng','ready'],['Chờ thông tin','waiting_info'],['Đang xử lý','running'],['Đang vướng','blocked'] ];
   const counts=stats.map(([label,key])=>({label,key,n:tasks?.filter(t=>t.status===key).length??0}));
   const other=(tasks?.length??0)-counts.reduce((n,c)=>n+c.n,0);
   if(other) counts.push({label:'Khác',key:'other',n:other});
@@ -39,7 +39,7 @@ export default function AuraHome() {
     <section className="aw">
       <div className="os-title"><div><h1>Tổng quan</h1><small>Phê duyệt của tất cả bot · Công việc trên bảng Kanban mặc định</small></div><Link to="/kanban">Mở Kanban <ArrowRight size={16}/></Link></div>
       <Metrics data={[
-        ['Cần anh duyệt',<ApprovalBadge key="count"/>,Clock3,'amber','/approvals'],
+        ['Cần anh xử lý',<ApprovalBadge key="count"/>,Clock3,'amber','/approvals'],
         ['Việc đang mở',tasks?.length??fallback,Layers,'blue','/kanban'],
         ['Đang xử lý',running?.length??fallback,Activity,'green','/kanban'],
         ['Đang vướng',blocked?.length??fallback,CircleAlert,'red','/kanban']]}/>

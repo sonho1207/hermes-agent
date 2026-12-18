@@ -36,23 +36,26 @@ const when = (n: number) =>
     dateStyle: "short",
     timeStyle: "short",
   });
-let state: { items?: Item[]; error?: boolean } = {};
+type Work = {needed?:string;id:string;title:string;status:string;assignee?:string};
+let state: { items?: Item[]; error?: boolean; work?: Work[]; workError?: boolean } = {};
+const isInfo=(t:Work)=>t.status==='ready' && !t.assignee && /^\[Chờ thông tin\]/i.test(t.title);
+const taskId=(t:string)=>t.match(/^\[(t_[a-z0-9_-]+)\]/i)?.[1];
+function queues(items?:Item[],work?:Work[]) {
+  const pending=items?.filter(i=>i.status==='pending');
+  const ids=new Set(pending?.map(i=>taskId(i.title)).filter(Boolean));
+  const info=work?.filter(t=>isInfo(t)&&!ids.has(t.id));
+  const help=work?.filter(t=>t.status==='blocked'&&!ids.has(t.id));
+  return {pending, info, help};
+}
 let timer: number,
   generation = 0;
 const listeners = new Set<() => void>();
 async function refresh() {
   const seq = ++generation;
-  try {
-    const items = await fetchJSON<Item[]>(api, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(9000),
-    });
-    if (seq !== generation) return;
-    state = { items };
-  } catch {
-    if (seq !== generation) return;
-    state = { error: true };
-  }
+  const get=<T,>(url:string)=>fetchJSON<T>(url,{cache:'no-store',signal:AbortSignal.timeout(9000)});
+  const [a,b]=await Promise.allSettled([get<Item[]>(api),get<Work[]>('/api/aura/work')]);
+  if(seq!==generation)return;
+  state={...(a.status==='fulfilled'?{items:a.value}:{error:true}),...(b.status==='fulfilled'?{work:b.value}:{workError:true})};
   listeners.forEach((f) => f());
 }
 function subscribe(f: () => void) {
@@ -76,17 +79,9 @@ function useInbox() {
   return useSyncExternalStore(subscribe, () => state);
 }
 export function ApprovalBadge() {
-  const { items, error } = useInbox();
-  return (
-    <span
-      className="aura-count"
-      aria-live="polite"
-      title={error ? "Không tải được số chờ" : "Yêu cầu chờ duyệt"}
-    >
-      {items?.filter((i) => i.status === "pending").length ??
-        (error ? "!" : "…")}
-    </span>
-  );
+  const {items,error,work,workError}=useInbox();
+  const {pending,info,help}=queues(items,work);
+  return <span className="aura-count" aria-live="polite" title="Tổng việc đang chờ anh xử lý">{error||workError?'!':pending&&info&&help?pending.length+info.length+help.length:'…'}</span>;
 }
 export function PendingList() {
   const { items, error } = useInbox();
@@ -115,12 +110,15 @@ export function PendingList() {
   );
 }
 
+import {PostPreview} from './PostPreview'
 function Review({ item: i }: { item: Item }) {
+  const [seen,setSeen]=useState(''); const post=i.body?.startsWith('Fanpage | ');const locked=post&&seen!==i.id+'|'+i.body;
   const [note, setNote] = useState(""),
     [busy, setBusy] = useState(false),
     [msg, setMsg] = useState("");
   const url = api + "/" + encodeURIComponent(i.id);
   async function submit(action: string, label: string) {
+    if(action==='approved'&&locked)return;
     if (
       busy ||
       !window.confirm(
@@ -159,7 +157,7 @@ function Review({ item: i }: { item: Item }) {
       </small>
       <h2>{i.title}</h2>
       <strong>{labels[i.status] ?? i.status}</strong>
-      <p style={{ whiteSpace: "pre-wrap" }}>{i.body}</p>
+      {post?<PostPreview key={i.id+i.body} body={i.body} verified={body=>setSeen(i.id+'|'+body)}/>:<p style={{ whiteSpace: "pre-wrap" }}>{i.body}</p>}
       {i.supersedes && (
         <Link to={"/approvals?id=" + encodeURIComponent(i.supersedes)}>
           Xem phiên bản trước
@@ -189,7 +187,7 @@ function Review({ item: i }: { item: Item }) {
               ["rejected", "Từ chối"],
             ].map(([value, label]) => (
               <button
-                disabled={busy}
+                disabled={busy||(value==='approved'&&locked)}
                 key={value}
                 onClick={() => void submit(value, label)}
               >
@@ -210,13 +208,23 @@ function Review({ item: i }: { item: Item }) {
     </article>
   );
 }
+import {LeadAction} from "./Connections";
 export default function AuraInbox() {
   const [params, setParams] = useSearchParams();
   const { items, error } = useInbox();
+  const [q,setQ]=useState(''); const [profile,setProfile]=useState('');
+  const {work,workError}=useInbox();
+  const {pending,info,help}=queues(items,work);
   const id = params.get("id");
+  const tab=id?'':params.get('view');
+  const waiting=tab==='info'||tab==='help';
+  const tasks=(tab==='info'?info:help)?.filter(t=>(!profile||profile===(t.assignee||'default'))&&normalize([t.id,t.title,bot(t.assignee||'default')].join(' ')).includes(normalize(q)));
+  const profiles=Array.from(new Set([...(items||[]).map(i=>i.profile),...(work||[]).map(t=>t.assignee||'default')])).filter(Boolean);
+  function change(value:string){setQ('');setProfile('');setParams(value?{view:value}:{});}
+
   const selected = items?.find((i) => i.id === id);
   const history = selected ? selected.status !== 'pending' : params.get("view") === "history";
-  const [q,setQ]=useState(''); const [profile,setProfile]=useState('');
+
   const count=(s:string)=>items?.filter(i=>i.status===s).length??(error?'—':'…');
   const group = items?.filter((i) =>
     history ? i.status !== "pending" : i.status === "pending",
@@ -232,23 +240,21 @@ export default function AuraInbox() {
   }
   return (
     <section className="aw">
-      <div className="os-title"><div><h1>Cần anh duyệt</h1><small>Thống kê tất cả bot · Chọn một dòng để xem nội dung và quyết định.</small></div></div>
+      <div className="os-title"><div><h1>Cần anh xử lý</h1><small>Tất cả bot · Phiếu phê duyệt và công việc trên bảng Kanban mặc định.</small></div><LeadAction/></div>
       <Metrics data={[
         ['Chờ duyệt',count('pending'),Clock3,'amber'],['Đã duyệt',count('approved'),CircleCheck,'green'],
         ['Cần sửa',count('revision'),FilePenLine,'blue'],['Đã từ chối',count('rejected'),CircleX,'red']]}/>
       <div className="os-tools aw-card">
-        <div className="flex gap-2">
-        <button aria-pressed={!history} onClick={() => view(false)}>
-          Đang chờ <ApprovalBadge />
-        </button>
-        <button aria-pressed={history} onClick={() => view(true)}>
-          Lịch sử
-        </button>
+        <div className="ama-tabs flex flex-wrap gap-2">
+          {([['','Chờ phê duyệt',pending?.length],['info','Chờ thông tin',info?.length],['help','Cần can thiệp',help?.length],['history','Lịch sử',items?.filter(i=>i.status!=='pending').length]] as const).map(([value,label,n])=><button key={value} aria-pressed={value===(history?'history':waiting?tab:'')} onClick={()=>change(value)}>{label} · {n??'—'}</button>)}
         </div>
         <label><Search size={17}/><input type="search" aria-label="Tìm yêu cầu" placeholder="Tìm yêu cầu, tệp hoặc bot…" value={q} onChange={e=>setQ(e.target.value)}/></label>
-        <select aria-label="Lọc theo bot" value={profile} onChange={e=>setProfile(e.target.value)}><option value="">Tất cả bot</option>{Array.from(new Set(items?.map(i=>i.profile).filter(Boolean))).map(p=><option value={p} key={p}>{bot(p)}</option>)}</select>
+        <select aria-label="Lọc theo bot" value={profile} onChange={e=>setProfile(e.target.value)}><option value="">Tất cả bot</option>{profiles.map(p=><option value={p} key={p}>{bot(p)}</option>)}</select>
       </div>
-      {error ? (
+      {waiting ? <div className="aw-card" style={{padding:'16px',overflowWrap:'anywhere'}}>
+        <p>{tab==='info'?'Mở thẻ để bổ sung thông tin. Khóa truy cập chỉ nhập tại Kết nối.':'Các thẻ đang bị chặn. Mở thẻ để xem nguyên nhân và bước tháo gỡ.'}</p>
+        {workError?<p role="alert">Không tải được Kanban. <button onClick={()=>void refresh()}>Tải lại</button></p>:!tasks?<p>Đang tải…</p>:!tasks.length?<p>{profile||q?'Không có việc phù hợp.':'Không có việc trong nhóm này.'}</p>:tasks.map(t=><Link key={t.id} className="aw-row" style={{flexWrap:'wrap',gap:8}} to={'/kanban?task='+encodeURIComponent(t.id)}><span>{t.title.replace(/^\[Chờ thông tin\]\s*/i,'')}</span>{t.needed&&<span style={{width:'100%',whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{t.needed}</span>}<small>{bot(t.assignee||'default')} · {t.id} →</small></Link>)}
+      </div> : error ? (
         <p role="alert">
           Không tải được hàng chờ. Kiểm tra tài khoản phê duyệt và kết nối.{" "}
           <button onClick={() => void refresh()}>Tải lại</button>
@@ -270,7 +276,7 @@ export default function AuraInbox() {
                 <span className={'aq-tag '+i.status}>{labels[i.status]??i.status}</span>
                 <ChevronDown size={16} className="aq-arrow" aria-hidden="true"/>
               </button>
-              {open && <div className="aq-detail"><Review item={i} /></div>}
+              {open && <div className="aq-detail">{taskId(i.title)&&<Link to={'/kanban?task='+taskId(i.title)}>Mở thẻ Kanban · {taskId(i.title)} →</Link>}<Review item={i} /></div>}
             </div>
           })}</>}
         </div>
