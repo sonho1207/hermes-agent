@@ -8,6 +8,40 @@
 import { type PluginLocaleBundles, type PluginTranslate, usePluginI18n } from '@hermes/plugin-sdk'
 import { useMemo } from 'react'
 
+/**
+ * The founder view (AuraSoft) is read by one Vietnamese-speaking founder whatever
+ * the UI locale, and the host ships no Vietnamese bundle — every locale carries
+ * the same Vietnamese copy. Bot names are the team's own labels for the profiles.
+ */
+type FounderMessages = {
+  briefTitle: (bot: string) => string
+  briefAtTop: string
+  you: string
+  system: string
+  bots: { default: string; marketing: string; 'sales-cskh': string; 'ke-toan': string }
+  botLog: (n: number) => string
+  receipt: { processing: string; readWaiting: string; received: string; replied: string }
+  viewReply: string
+  viewComment: string
+}
+
+const FOUNDER_VI: FounderMessages = {
+  briefTitle: bot => `Tóm tắt cho anh · ${bot}`,
+  briefAtTop: 'Tóm tắt ở đầu thẻ',
+  you: 'Anh',
+  system: 'Hệ thống',
+  bots: { default: 'Điều phối', marketing: 'Marketing', 'sales-cskh': 'Sales', 'ke-toan': 'Kế toán' },
+  botLog: n => `Trao đổi giữa các bot (${n}) — bấm để xem`,
+  receipt: {
+    received: 'Đã tiếp nhận',
+    processing: 'Đang xử lý',
+    readWaiting: 'Đã đọc · Chờ phản hồi',
+    replied: 'Đã phản hồi'
+  },
+  viewReply: 'Xem phản hồi của bot',
+  viewComment: 'Xem bình luận'
+}
+
 type KanbanMessages = {
   nav: string
   openBoard: string
@@ -228,6 +262,8 @@ type KanbanMessages = {
     openKanban: string
     artifacts: (n: number) => string
   }
+  // AuraSoft founder view of the comment thread (comment-split.ts)
+  founder: FounderMessages
 }
 
 export const en: KanbanMessages = {
@@ -460,7 +496,8 @@ export const en: KanbanMessages = {
     timedOutTitle: 'Task took too long — Hermes will retry it automatically',
     openKanban: 'Open Kanban',
     artifacts: (n: number) => `${n} artifacts`
-  }
+  },
+  founder: FOUNDER_VI
 }
 
 const ja: KanbanMessages = {
@@ -692,7 +729,8 @@ const ja: KanbanMessages = {
     timedOutTitle: 'タスクに時間がかかりすぎました — Hermes が自動で再試行します',
     openKanban: 'かんばんを開く',
     artifacts: (n: number) => `成果物 ${n} 件`
-  }
+  },
+  founder: FOUNDER_VI
 }
 
 const zh: KanbanMessages = {
@@ -921,7 +959,8 @@ const zh: KanbanMessages = {
     timedOutTitle: '任务耗时过长 — Hermes 将自动重试',
     openKanban: '打开看板',
     artifacts: (n: number) => `${n} 个产物`
-  }
+  },
+  founder: FOUNDER_VI
 }
 
 const zhHant: KanbanMessages = {
@@ -1150,7 +1189,8 @@ const zhHant: KanbanMessages = {
     timedOutTitle: '任務耗時過長 — Hermes 將自動重試',
     openKanban: '開啟看板',
     artifacts: (n: number) => `${n} 個產物`
-  }
+  },
+  founder: FOUNDER_VI
 }
 
 /** Registered via `ctx.i18n.register` at plugin load (disposer tracked). */

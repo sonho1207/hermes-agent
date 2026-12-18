@@ -57,11 +57,13 @@ import {
   uploadAttachment,
   useKanbanScope
 } from './api'
+import { type InboxReceipt, inboxReceipts, isHumanAuthor, splitComments, stripBriefTag } from './comment-split'
 import { ModelOverrideField, overridePatch } from './model-override'
 import {
   type Diagnostic,
   type DiagnosticAction,
   type KanbanAttachment,
+  type KanbanComment,
   type KanbanEvent,
   type KanbanTaskDetail,
   SEVERITY_TONE,
@@ -682,10 +684,156 @@ function LinkChips({
   )
 }
 
+// ── founder view (AuraSoft) ─────────────────────────────────────────────────
+// The comment thread as the founder reads it: their notes and the bots'
+// `[KB#id]` replies stay open, the newest "[Cho anh]" brief is pinned under the
+// title, bot-to-bot traffic folds into one collapsed group (comment-split.ts).
+
+const commentAnchor = (id: number | string) => `kanban-comment-${id}`
+
+const BRIEF_TONE = 'var(--ui-accent, #2563eb)'
+
+const RECEIPT_TONE: Record<InboxReceipt['stage'], string> = {
+  processing: '#d97706',
+  readWaiting: '#d97706',
+  received: '#2563eb',
+  replied: '#16a34a'
+}
+
+function authorLabel(k: KanbanText, author: null | string | undefined): string {
+  if (isHumanAuthor(author)) {
+    return k.founder.you
+  }
+
+  return (author && k.founder.bots[author as keyof KanbanText['founder']['bots']]) || author || k.founder.system
+}
+
+const receiptTime = (seconds: number) =>
+  new Date(seconds * 1000).toLocaleTimeString('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Asia/Ho_Chi_Minh'
+  })
+
+// Jump to the reply (or the comment while unanswered), opening the folded bot
+// group first when the target sits inside it.
+function jumpToComment(from: HTMLElement, id: number, tone: string) {
+  const target = from.ownerDocument.getElementById(commentAnchor(id))
+
+  if (!target) {
+    return
+  }
+
+  const fold = target.closest('details')
+
+  if (fold) {
+    fold.open = true
+  }
+
+  target.scrollIntoView?.({ block: 'center' })
+  target.animate?.(
+    [{ backgroundColor: `color-mix(in srgb, ${tone} 18%, transparent)` }, { backgroundColor: 'transparent' }],
+    1600
+  )
+}
+
+function ReceiptChip({ receipt }: { receipt: InboxReceipt }) {
+  const k = useKanban()
+  const tone = RECEIPT_TONE[receipt.stage]
+  const replied = receipt.stage === 'replied'
+
+  const label = [
+    k.founder.receipt[receipt.stage],
+    receipt.bot ? authorLabel(k, receipt.bot) : null,
+    receiptTime(receipt.stamp)
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+  return (
+    <Tip label={replied ? k.founder.viewReply : k.founder.viewComment}>
+      <button
+        className="inline-flex w-fit max-w-full items-center gap-1 rounded-md px-2 py-0.5 text-[0.6875rem] font-medium"
+        data-receipt={receipt.id}
+        onClick={event => jumpToComment(event.currentTarget, receipt.to, tone)}
+        style={{ backgroundColor: `color-mix(in srgb, ${tone} 14%, transparent)`, color: tone }}
+        type="button"
+      >
+        {label}
+        {replied && <Codicon name="arrow-small-right" size="0.7rem" />}
+      </button>
+    </Tip>
+  )
+}
+
+function CommentItem({ comment, receipt }: { comment: KanbanComment; receipt?: InboxReceipt }) {
+  const k = useKanban()
+
+  return (
+    <li className="flex scroll-mt-4 flex-col gap-0.5 rounded" id={commentAnchor(comment.id)}>
+      <div className="flex items-baseline gap-2 text-[0.75rem]">
+        <span className="font-medium text-(--ui-text-secondary)" title={comment.author}>
+          {authorLabel(k, comment.author)}
+        </span>
+        <span className="text-[0.625rem] text-(--ui-text-quaternary)">{ago(comment.created_at)}</span>
+      </div>
+      <TaskMarkdown text={comment.body} />
+      {receipt && <ReceiptChip receipt={receipt} />}
+    </li>
+  )
+}
+
+function FounderBrief({ comment }: { comment: KanbanComment }) {
+  const k = useKanban()
+  const when = ago(comment.created_at)
+
+  return (
+    <div data-founder-brief="true" id={commentAnchor(comment.id)}>
+      <Callout
+        icon="pinned"
+        title={`${k.founder.briefTitle(authorLabel(k, comment.author))}${when ? ` · ${when}` : ''}`}
+        tone={BRIEF_TONE}
+      >
+        <TaskMarkdown text={stripBriefTag(comment.body)} />
+      </Callout>
+    </div>
+  )
+}
+
+function CommentThread({ board, detail }: { board: string; detail: KanbanTaskDetail }) {
+  const k = useKanban()
+  const { brief, hidden, visible } = splitComments(detail.comments)
+  const receipts = inboxReceipts(detail.comments, detail.events, board)
+
+  const item = (comment: KanbanComment) => (
+    <CommentItem comment={comment} key={comment.id} receipt={receipts.get(Number(comment.id))} />
+  )
+
+  if (visible.length === 0 && hidden.length === 0) {
+    return brief ? <p className="text-[0.75rem] text-(--ui-text-quaternary)">{k.founder.briefAtTop}</p> : null
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      {visible.length > 0 && <ul className="flex flex-col gap-3">{visible.map(item)}</ul>}
+      {hidden.length > 0 && (
+        <details className="group" data-bot-log="true">
+          <summary className="flex cursor-pointer list-none items-center gap-1 text-[0.75rem] text-(--ui-text-tertiary) hover:text-(--ui-text-secondary)">
+            <Codicon className="transition-transform group-open:rotate-90" name="chevron-right" size="0.7rem" />
+            {k.founder.botLog(hidden.length)}
+          </summary>
+          <ul className="mt-3 flex flex-col gap-3 border-l border-(--ui-stroke-tertiary) pl-3">{hidden.map(item)}</ul>
+        </details>
+      )}
+    </div>
+  )
+}
+
 /** The main column's feed: Comments (default) / Activity / Runs / Worker log,
  *  selected Jira-style with a segmented control ("Activity ▸ Show: …"). The
  *  control hides itself when only comments exist — nothing to switch to. */
 function FeedTabs({
+  board,
   commentPending,
   detail,
   log,
@@ -693,6 +841,7 @@ function FeedTabs({
   onRequeue,
   running
 }: {
+  board: string
   commentPending: boolean
   detail: KanbanTaskDetail
   log: null | WorkerLog
@@ -729,19 +878,7 @@ function FeedTabs({
     <div className="flex flex-col gap-4">
       {tab === 'comments' && (
         <>
-          {detail.comments.length > 0 && (
-            <ul className="flex flex-col gap-3">
-              {detail.comments.map(comment => (
-                <li className="flex flex-col gap-0.5" key={comment.id}>
-                  <div className="flex items-baseline gap-2 text-[0.75rem]">
-                    <span className="font-medium text-(--ui-text-secondary)">{comment.author}</span>
-                    <span className="text-[0.625rem] text-(--ui-text-quaternary)">{ago(comment.created_at)}</span>
-                  </div>
-                  <TaskMarkdown text={comment.body} />
-                </li>
-              ))}
-            </ul>
-          )}
+          <CommentThread board={board} detail={detail} />
           <CommentComposer onRequeue={onRequeue} onSubmit={onComment} pending={commentPending} running={running} />
         </>
       )}
@@ -945,6 +1082,7 @@ export function TaskDrawer({
   // Linked tasks resolved to titles by the backend (`link_tasks`); absent on
   // older backends, where the chips fall back to short ids.
   const linkTitles = new Map((detail?.link_tasks ?? []).map(linked => [linked.id, linked.title]))
+  const founderBrief = detail ? splitComments(detail.comments).brief : null
 
   const move = (status: string) => {
     if (!task || status === task.status) {
@@ -1049,6 +1187,8 @@ export function TaskDrawer({
             <div className="flex min-h-0 flex-1">
               <div className="min-w-0 flex-1 overflow-y-auto px-5 pb-5">
                 <div className="flex flex-col gap-5">
+                  {founderBrief && <FounderBrief comment={founderBrief} />}
+
                   {task.status === 'ready' && !task.assignee && !defaultAssignee && (
                     <Callout title={k.readyUnassignedTitle} tone={SEVERITY_TONE.warning}>
                       <p className="text-[0.6875rem] leading-relaxed text-(--ui-text-secondary)">
@@ -1090,6 +1230,7 @@ export function TaskDrawer({
                   )}
 
                   <FeedTabs
+                    board={slug}
                     commentPending={commentMut.isPending || requeueMut.isPending}
                     detail={detail}
                     log={log ?? null}

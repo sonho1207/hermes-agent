@@ -10,7 +10,7 @@ import { registerPluginLocales } from '@/i18n/plugin-i18n'
 // Test harness reads the host's toast stack.
 import { $notifications, clearNotifications } from '@/store/notifications'
 
-import { bindApi, taskKey } from './api'
+import { $boardSlug, bindApi, taskKey } from './api'
 import { TaskDrawer } from './drawer'
 import { en, KANBAN_LOCALES } from './i18n'
 import type { KanbanTaskDetail } from './types'
@@ -41,7 +41,7 @@ const rest = vi.fn(async (path: string, options?: PluginRestOptions): Promise<un
     return { ok: true }
   }
 
-  if (path === '/tasks/t_example') {
+  if (path === '/tasks/t_example' || path.startsWith('/tasks/t_example?')) {
     return detail
   }
 
@@ -71,6 +71,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  $boardSlug.set('')
   setApiRequestConnection(null)
   setApiRequestProfile(null)
   clearNotifications()
@@ -429,5 +430,98 @@ describe('blocked task detail', () => {
         expect.objectContaining({ method: 'PATCH', body: { status: 'ready' } })
       )
     )
+  })
+})
+
+describe('founder comment view', () => {
+  const now = Math.floor(Date.now() / 1000)
+
+  const founderDetail = {
+    ...legacyDetail,
+    attachments: [] as [],
+    comments: [
+      { id: 1, author: 'default', body: 'routing note', created_at: now - 600 },
+      { id: 3, author: 'admin', body: 'Anh hỏi giá', created_at: now - 500 },
+      { id: 4, author: 'admin', body: 'Anh hỏi thêm', created_at: now - 450 },
+      { id: 5, author: 'marketing', body: 'internal handoff', created_at: now - 400 },
+      { id: 6, author: 'default', body: '[Cho anh] old brief', created_at: now - 300 },
+      { id: 7, author: 'sales-cskh', body: '[KB#3] Đã gửi báo giá', created_at: now - 200 },
+      { id: 8, author: 'default', body: '**[Cho anh]** **Đã xong** việc', created_at: now - 100 }
+    ],
+    events: [{ id: 1, kind: 'inbox_read', payload: { bot: 'marketing', comment_id: 4 }, created_at: now - 60 }]
+  }
+
+  it('pins the newest brief under the title with the tag stripped', async () => {
+    detail = founderDetail
+    openDrawer()
+
+    const brief = (await screen.findByText(en.founder.briefTitle(en.founder.bots.default), { exact: false })).closest(
+      '[data-founder-brief]'
+    )!
+    expect(brief.id).toBe('kanban-comment-8')
+    expect(brief.textContent).toContain('Đã xong')
+    expect(brief.textContent).not.toContain('[Cho anh]')
+  })
+
+  it('folds bot-to-bot traffic and keeps the human thread open with bot names', async () => {
+    detail = founderDetail
+    openDrawer()
+
+    const summary = await screen.findByText(en.founder.botLog(3))
+    const fold = summary.closest('details')!
+    expect(fold.open).toBe(false)
+    expect(fold.textContent).toContain('routing note')
+    expect(fold.textContent).toContain('internal handoff')
+    expect(fold.textContent).toContain('old brief')
+
+    const reply = screen.getByText(/Đã gửi báo giá/).closest('li')!
+    expect(fold.contains(reply)).toBe(false)
+    expect(reply.textContent).toContain(en.founder.bots['sales-cskh'])
+    expect(screen.getAllByText(en.founder.you)).toHaveLength(2)
+  })
+
+  it('shows inbox receipts on human comments and jumps to the reply', async () => {
+    detail = founderDetail
+    openDrawer()
+
+    const replied = await screen.findByRole('button', { name: new RegExp(en.founder.receipt.replied) })
+    expect(replied.textContent).toContain(en.founder.bots['sales-cskh'])
+    expect(screen.getByRole('button', { name: new RegExp(en.founder.receipt.processing) }).textContent).toContain(
+      en.founder.bots.marketing
+    )
+
+    const target = screen.getByRole('dialog').querySelector<HTMLElement>('#kanban-comment-7')!
+    const scroll = vi.fn()
+    target.scrollIntoView = scroll
+    fireEvent.click(replied)
+    expect(scroll).toHaveBeenCalledOnce()
+  })
+
+  it('opens the folded group when a receipt jumps into it', async () => {
+    detail = {
+      ...founderDetail,
+      comments: [
+        { id: 3, author: 'admin', body: 'Anh hỏi', created_at: now - 500 },
+        { id: 9, author: 'default', body: '[KB#3] [Cho anh] Trả lời cũ', created_at: now - 200 },
+        { id: 10, author: 'default', body: '[Cho anh] Tóm tắt mới', created_at: now - 100 }
+      ],
+      events: []
+    }
+    openDrawer()
+
+    // The reply to #3 doubles as a superseded brief, so it sits in the fold.
+    const fold = (await screen.findByText(en.founder.botLog(1))).closest('details')!
+    expect(fold.open).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(en.founder.receipt.replied) }))
+    expect(fold.open).toBe(true)
+  })
+
+  it('shows no receipts off the default board', async () => {
+    detail = founderDetail
+    $boardSlug.set('marketing-board')
+    openDrawer()
+
+    await screen.findByText(en.founder.botLog(3))
+    expect(screen.queryByRole('button', { name: new RegExp(en.founder.receipt.replied) })).toBeNull()
   })
 })
