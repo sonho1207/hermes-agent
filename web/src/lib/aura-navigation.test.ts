@@ -2,10 +2,10 @@ import { expect, it } from "vitest";
 import { groupNavigation, hidesMobileHeader, osAdminSection, showsOperationsCrumb } from "./aura-navigation";
 
 it("promotes available workspace plugins and retains all secondary links", () => {
-  const paths = ["/chat", "/", "/approvals", "/overview", "/sessions", "/config", "/obsidian", "/kanban", "/extra"];
+  const paths = ["/connections", "/chat", "/", "/approvals", "/overview", "/sessions", "/config", "/obsidian", "/kanban", "/extra"];
   const items = paths.map(path => ({ path }));
   const { main, system, config } = groupNavigation(items);
-  expect(main.map(i => i.path)).toEqual(["/", "/approvals", "/kanban", "/chat", "/obsidian"]);
+  expect(main.map(i => i.path)).toEqual(["/", "/approvals", "/kanban", "/connections", "/chat", "/obsidian"]);
   expect(system.map(i => i.path)).toEqual(["/overview", "/sessions", "/extra"]);
   expect(config.map(i => i.path)).toEqual(["/config"]);
   expect(groupNavigation(items.slice(0, 3)).main).toHaveLength(3);

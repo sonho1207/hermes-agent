@@ -36,6 +36,7 @@ export function resolvePageTitle(
   if (normalized === "/") {
     return "Tổng quan";
   }
+  if (normalized === "/connections" || normalized === "/marketing") return "Kết nối";
   if (normalized === "/approvals") return "Cần anh xử lý";
   if (normalized === "/overview") return "Tổng quan phiên";
   const plugin = pluginTabs.find((p) => p.path === normalized);

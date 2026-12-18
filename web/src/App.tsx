@@ -65,6 +65,7 @@ import { SelectionSwitcher } from "@nous-research/ui/ui/components/selection-swi
 import { Spinner } from "@nous-research/ui/ui/components/spinner";
 import { Typography } from "@nous-research/ui/ui/components/typography/index";
 import { ConfirmDialog } from "@nous-research/ui/ui/components/confirm-dialog";
+import Connections from "./Connections";
 import AuraInbox, { ApprovalBadge } from "./AuraInbox";
 import AuraHome from "./AuraHome";
 import { groupNavigation } from "./lib/aura-navigation";
@@ -156,6 +157,8 @@ const CHAT_NAV_ITEM: NavItem = {
  */
 const BUILTIN_ROUTES_CORE: Record<string, ComponentType> = {
   "/": AuraHome,
+  "/marketing": () => <Navigate to={{pathname:"/connections",search:window.location.search}} replace />,
+  "/connections": Connections,
   "/approvals": AuraInbox,
   "/overview": SessionsPage,
   "/sessions": SessionsPage,
@@ -188,6 +191,7 @@ function ChatRouteSink() {
 
 const BUILTIN_NAV_REST: NavItem[] = [
   { path: "/", label: "Tổng quan", icon: LayoutDashboard },
+  { path: "/connections", label: "Kết nối", icon: Plug },
   { path: "/approvals", label: "Cần anh xử lý", icon: Inbox },
   { path: "/overview", label: "Tổng quan phiên", icon: Activity },
   { path: "/sessions", label: "Phiên làm việc", icon: MessageSquare },

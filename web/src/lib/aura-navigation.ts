@@ -1,4 +1,4 @@
-const workspace = ["/", "/approvals", "/kanban", "/chat", "/obsidian"];
+const workspace = ["/", "/approvals", "/kanban", "/connections", "/chat", "/obsidian"];
 const settings = new Set([
   "/models", "/skills", "/plugins", "/mcp", "/channels", "/webhooks",
   "/pairing", "/profiles", "/config", "/env",

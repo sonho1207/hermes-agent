@@ -111,6 +111,26 @@ def work():
         return [
             dict(r)
             for r in conn.execute(
-                "SELECT id,title,assignee,status FROM tasks WHERE status NOT IN ('done','archived') ORDER BY priority DESC, created_at DESC"
+                "SELECT id,title,assignee,status,CASE WHEN status='ready' AND coalesce(assignee,'')='' AND title LIKE '[Chờ thông tin]%' THEN substr(body,1,460) ELSE NULL END AS needed FROM tasks WHERE status NOT IN ('done','archived') ORDER BY priority DESC, created_at DESC"
             )
         ]
+
+from hermes_cli import ama_studio as studio_api
+
+
+@router.get('/studio/crm')
+async def stats_studio():return await studio_api.stats()
+
+
+@router.post('/studio/lead', dependencies=[Depends(studio_api.safe)])
+async def founder_lead(b:studio_api.Lead):return await studio_api.lead(b)
+
+
+@router.get('/studio/facebook')
+def page_status():return studio_api.facebook()
+
+
+@router.post('/studio/facebook', dependencies=[Depends(studio_api.safe)])
+def page_manage(b:studio_api.PageCommand):
+    if b.op=='profile':raise HTTPException(410,'Hướng dẫn thuộc KB')
+    return studio_api.page_call(b.model_dump())
