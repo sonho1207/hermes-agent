@@ -1371,12 +1371,36 @@ def get_ticker_last_error() -> Optional[str]:
 
 # --- Job CRUD Operations ---
 
+_READ_JOBS_RETRY_DELAYS_S = (0.02, 0.05, 0.1, 0.2, 0.3)
+
+
+def _is_transient_windows_read_error(exc: OSError) -> bool:
+    """A Windows open() racing a sibling's os.replace/AV scan: sharing violation or the
+    delete-pending ACCESS_DENIED (winerror 5/32/33). Never true off Windows."""
+    return sys.platform == "win32" and (
+        getattr(exc, "winerror", None) in (5, 32, 33) or isinstance(exc, PermissionError))
+
+
+def _read_jobs_text_with_retry(jobs_file: Path) -> str:
+    """Read jobs.json, retrying briefly on a transient Windows lock (Errno 13). A genuine ACL
+    denial still raises after the bounded budget (~0.7s)."""
+    for delay in (*_READ_JOBS_RETRY_DELAYS_S, None):
+        try:
+            with open(jobs_file, "r", encoding="utf-8-sig") as f:
+                return f.read()
+        except OSError as exc:
+            if delay is None or not _is_transient_windows_read_error(exc):
+                raise
+            logger.debug("jobs.json read contended (%s); retrying in %.2fs", exc, delay)
+            time.sleep(delay)
+    raise AssertionError("unreachable")
+
+
 def _parse_jobs_file(jobs_file: Path) -> tuple[Any, bool]:
     """Tolerant jobs.json parse -> ``(data, used_strict_fallback)``: utf-8-sig absorbs a BOM, strict
     failure retries with ``strict=False``. IO/fallback errors propagate (caller decides repair vs
     bail)."""
-    with open(jobs_file, "r", encoding="utf-8-sig") as f:
-        raw = f.read()
+    raw = _read_jobs_text_with_retry(jobs_file)
     try:
         return json.loads(raw), False
     except json.JSONDecodeError:
