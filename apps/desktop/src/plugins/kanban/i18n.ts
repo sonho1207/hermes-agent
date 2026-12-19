@@ -30,7 +30,7 @@ const FOUNDER_VI: FounderMessages = {
   briefAtTop: 'Tóm tắt ở đầu thẻ',
   you: 'Anh',
   system: 'Hệ thống',
-  bots: { default: 'Điều phối', marketing: 'Marketing', 'sales-cskh': 'Sales', 'ke-toan': 'Kế toán' },
+  bots: { default: 'Điều phối', marketing: 'Marketing', 'sales-cskh': 'Sales–CSKH', 'ke-toan': 'Kế toán' },
   botLog: n => `Trao đổi giữa các bot (${n}) — bấm để xem`,
   receipt: {
     received: 'Đã tiếp nhận',
@@ -40,6 +40,82 @@ const FOUNDER_VI: FounderMessages = {
   },
   viewReply: 'Xem phản hồi của bot',
   viewComment: 'Xem bình luận'
+}
+
+/**
+ * AuraSoft board copy (aura-status.ts / aura-ui.tsx), ported word for word from
+ * the old dashboard plugin. Same rule as FOUNDER_VI: Vietnamese in every locale.
+ * Approvals happen on Telegram, so a ticket is status text, never a link.
+ */
+export type AuraMessages = {
+  vnTime: string
+  noRunTime: string
+  runAt: string
+  scheduledHint: string
+  waitingInfo: { label: string; hint: string }
+  alert: {
+    failed: string
+    review: string
+    waitingInfo: string
+    blocked: string
+    overdue: string
+    overRuntime: string
+    leaseExpired: string
+    noSignal: string
+    running: string
+    retryAfterError: string
+    readyWaiting: string
+    todoWaiting: string
+  }
+  wait: { underMinute: string; minutes: string; hours: string; since: string }
+  decision: { title: string; pending: string; approved: string; rejected: string; revision: string; via: string }
+  post: {
+    checking: string
+    failed: string
+    imageAlt: string
+    fullImage: string
+    close: string
+    enlarge: string
+  }
+}
+
+export const AURA_VI: AuraMessages = {
+  vnTime: 'Giờ Việt Nam (UTC+7)',
+  noRunTime: 'Chưa có giờ chạy',
+  runAt: 'Lịch chạy',
+  scheduledHint: 'Giờ Việt Nam · Lịch sắp chạy gần nhất trước',
+  waitingInfo: { label: 'Chờ thông tin', hint: 'Bổ sung dữ liệu trong bình luận hoặc gửi mã thẻ qua Telegram.' },
+  alert: {
+    failed: 'Cập nhật không thành công · mở thẻ để kiểm tra',
+    review: 'Chờ duyệt',
+    waitingInfo: 'Chờ thông tin',
+    blocked: 'Bị chặn · cần gỡ vướng',
+    overdue: 'Quá hạn',
+    overRuntime: 'Lượt chạy vượt thời gian cho phép',
+    leaseExpired: 'Lượt xử lý đã hết hạn',
+    noSignal: 'Chưa thấy tín hiệu mới',
+    running: 'Đang thực hiện · lượt hiện tại',
+    retryAfterError: 'Lượt trước gặp lỗi · chờ chạy lại',
+    readyWaiting: 'Chờ bắt đầu',
+    todoWaiting: 'Chưa bắt đầu'
+  },
+  wait: { underMinute: 'dưới 1 phút', minutes: 'phút', hours: 'giờ', since: 'giờ Việt Nam' },
+  decision: {
+    title: 'Phiếu duyệt',
+    pending: 'Chờ anh duyệt',
+    approved: 'Đã duyệt',
+    rejected: 'Đã từ chối',
+    revision: 'Yêu cầu sửa',
+    via: 'Anh duyệt phiếu qua Telegram'
+  },
+  post: {
+    checking: 'Đang kiểm tra ảnh…',
+    failed: 'Không thể xác minh ảnh. Tải lại trang hoặc yêu cầu sửa.',
+    imageAlt: 'Ảnh bài đăng',
+    fullImage: 'Ảnh đầy đủ',
+    close: 'Đóng ×',
+    enlarge: 'Bấm để phóng to ảnh'
+  }
 }
 
 type KanbanMessages = {
@@ -264,6 +340,8 @@ type KanbanMessages = {
   }
   // AuraSoft founder view of the comment thread (comment-split.ts)
   founder: FounderMessages
+  // AuraSoft board semantics (aura-status.ts)
+  aura: AuraMessages
 }
 
 export const en: KanbanMessages = {
@@ -497,7 +575,8 @@ export const en: KanbanMessages = {
     openKanban: 'Open Kanban',
     artifacts: (n: number) => `${n} artifacts`
   },
-  founder: FOUNDER_VI
+  founder: FOUNDER_VI,
+  aura: AURA_VI
 }
 
 const ja: KanbanMessages = {
@@ -730,7 +809,8 @@ const ja: KanbanMessages = {
     openKanban: 'かんばんを開く',
     artifacts: (n: number) => `成果物 ${n} 件`
   },
-  founder: FOUNDER_VI
+  founder: FOUNDER_VI,
+  aura: AURA_VI
 }
 
 const zh: KanbanMessages = {
@@ -960,7 +1040,8 @@ const zh: KanbanMessages = {
     openKanban: '打开看板',
     artifacts: (n: number) => `${n} 个产物`
   },
-  founder: FOUNDER_VI
+  founder: FOUNDER_VI,
+  aura: AURA_VI
 }
 
 const zhHant: KanbanMessages = {
@@ -1190,7 +1271,8 @@ const zhHant: KanbanMessages = {
     openKanban: '開啟看板',
     artifacts: (n: number) => `${n} 個產物`
   },
-  founder: FOUNDER_VI
+  founder: FOUNDER_VI,
+  aura: AURA_VI
 }
 
 /** Registered via `ctx.i18n.register` at plugin load (disposer tracked). */
@@ -1233,6 +1315,17 @@ export function useKanban(): KanbanText {
 }
 
 // Column labels/help live in i18n; unknown backend statuses fall back to the id.
-export const columnLabel = (k: KanbanText, name: string) => k.col[name as keyof KanbanText['col']]?.label ?? name
-export const columnHelp = (k: KanbanText, name: string) => k.col[name as keyof KanbanText['col']]?.help ?? ''
+// AuraSoft: the virtual "Chờ thông tin" lane (aura-status.ts WAITING_INFO) and
+// the Scheduled lane's Vietnam-time ordering hint.
+export const columnLabel = (k: KanbanText, name: string) =>
+  name === 'waiting_info' ? k.aura.waitingInfo.label : (k.col[name as keyof KanbanText['col']]?.label ?? name)
+export const columnHelp = (k: KanbanText, name: string) =>
+  name === 'waiting_info'
+    ? k.aura.waitingInfo.hint
+    : name === 'scheduled'
+      ? k.aura.scheduledHint
+      : (k.col[name as keyof KanbanText['col']]?.help ?? '')
+/** A lane hint shown under the header (phones have no hover tooltip). */
+export const columnNote = (k: KanbanText, name: string) =>
+  name === 'waiting_info' ? k.aura.waitingInfo.hint : name === 'scheduled' ? k.aura.scheduledHint : ''
 export const lockedReason = (k: KanbanText, name: string) => k.locked[name as keyof KanbanText['locked']] ?? ''

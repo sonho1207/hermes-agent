@@ -1734,6 +1734,8 @@ export {
   useI18nConfigStatus,
   usePluginI18n
 } from '@/i18n'
+/** AuraSoft Kanban: the founder's approval ledger and an attachment's raw bytes (Webapp). */
+export { readAuraRequests, readKanbanAttachmentBytes } from '@/lib/aura-kanban'
 /** Subscribe to live Webapp UI-scale changes across the two-frame Blink settle window. */
 export { onBrowserZoomSettled } from '@/lib/browser-zoom'
 /** THE way to run a decorative rAF animation (avatars, shimmer, sprites):

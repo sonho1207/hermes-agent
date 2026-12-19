@@ -34,6 +34,17 @@ export interface KanbanTask {
   /** Unblock-loop counter — how many times this task re-blocked for the same
    *  reason after a human unblock. 0/absent on legacy payloads. */
   block_recurrences?: number
+  /** Epoch wake deadline of a `scheduled` park (asdict(Task)); null = no run time. */
+  scheduled_until?: null | number
+  /** Claim lease end of the current run; with last_heartbeat_at it tells a lapsed lease. */
+  claim_expires?: null | number
+  /** Per-run wall-clock budget in seconds (null = unlimited). */
+  max_runtime_seconds?: null | number
+  current_run_id?: null | number
+  consecutive_failures?: number
+  last_failure_error?: null | string
+  /** Not in today's Task row; read when a backend supplies it (evidence-based overdue). */
+  due_at?: null | number
 }
 
 export interface KanbanColumn {
@@ -124,11 +135,9 @@ export interface KanbanTaskFull extends KanbanTask {
   provider_override?: null | string
   reasoning_effort?: null | string
   completed_at?: null | number
-  last_failure_error?: null | string
   workspace_kind?: null | string
   workspace_path?: null | string
   branch_name?: null | string
-  consecutive_failures?: number
   diagnostics?: Diagnostic[]
 }
 
@@ -243,6 +252,8 @@ export const COLUMN_META: Record<string, { codicon: string; tone: string }> = {
   todo: { codicon: 'circle-outline', tone: 'var(--ui-text-secondary)' },
   scheduled: { codicon: 'watch', tone: '#a78bfa' },
   ready: { codicon: 'play-circle', tone: '#60a5fa' },
+  // AuraSoft virtual lane (aura-status.ts WAITING_INFO): ready cards parked for the founder's data.
+  waiting_info: { codicon: 'question', tone: '#d97706' },
   running: { codicon: 'sync', tone: '#34d399' },
   blocked: { codicon: 'error', tone: '#f87171' },
   review: { codicon: 'eye', tone: '#fbbf24' },

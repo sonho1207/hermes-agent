@@ -82,6 +82,16 @@ import {
   taskKey,
   useKanbanScope
 } from './api'
+import {
+  ALERT_HUE,
+  auraColumns,
+  decisionLabel,
+  type DecisionLink,
+  isWaitingInfo,
+  stripWaitingTag,
+  WAITING_INFO
+} from './aura-status'
+import { AlertLine, DecisionText, ScheduleLine, useAuraAlert, useDecisionLinks, usePhaseStart } from './aura-ui'
 import { BoardSwitcher } from './board-switcher'
 import { TaskDrawer } from './drawer'
 import { EMPTY_OVERRIDE, ModelOverrideField, overrideCreateFields, type TaskModelOverride } from './model-override'
@@ -95,6 +105,7 @@ import {
   Avatar,
   columnHelp,
   columnLabel,
+  columnNote,
   errText,
   FIELD_LABEL,
   isLockedTarget,
@@ -158,8 +169,10 @@ function CardFooter({ arc, task }: { arc: ArcState | null; task: KanbanTask }) {
   const orchestrator = useOrchestration()?.resolved_orchestrator_profile ?? ''
   // Ready + no assignee: with a configured default assignee the dispatcher
   // auto-assigns on its next tick (#27145) — say THAT, not "won't run". Only
-  // a board with no fallback has the genuine silent failure.
+  // a board with no fallback has the genuine silent failure. A "[Chờ thông
+  // tin]" card is parked for the founder's data on purpose, not broken.
   const unassignedReady = task.status === 'ready' && !task.assignee
+  const waitingInfo = isWaitingInfo(task)
 
   // The agent on the hook for a queued card: the explicit assignee, else the
   // auto-default (ready), else the specifier that rewrites triage cards.
@@ -216,7 +229,7 @@ function CardFooter({ arc, task }: { arc: ArcState | null; task: KanbanTask }) {
           </span>
         </Tip>
       )}
-      {unassignedReady && !fallback && (
+      {unassignedReady && !fallback && !waitingInfo && (
         <Tip label={k.wontRunTip}>
           <span className="inline-flex shrink-0 cursor-help items-center gap-1 text-ds-warning">
             <Codicon name="debug-disconnect" size="0.7rem" />
@@ -239,7 +252,8 @@ function CardFooter({ arc, task }: { arc: ArcState | null; task: KanbanTask }) {
             {task.warnings.count}
           </span>
         )}
-        {created && !task.assignee && !unassignedReady ? (
+        {/* Scheduled cards show their run time instead of their age. */}
+        {created && !task.assignee && !unassignedReady && task.status !== 'scheduled' ? (
           <span className="text-(--ui-text-quaternary)">{created}</span>
         ) : null}
         <span className="min-w-0 truncate font-mono text-(--ui-text-quaternary)">{shortId(task.id)}</span>
@@ -248,7 +262,17 @@ function CardFooter({ arc, task }: { arc: ArcState | null; task: KanbanTask }) {
   )
 }
 
+/** Per-board AuraSoft context the cards read (aura-status.ts). */
+interface AuraCardContext {
+  board: string
+  scope: string
+  decisions: Record<string, DecisionLink>
+  /** Cards whose last move/bulk update failed. */
+  failed: ReadonlySet<string>
+}
+
 function Card({
+  aura,
   columns,
   onDelete,
   onMove,
@@ -258,6 +282,7 @@ function Card({
   task,
   tenants
 }: {
+  aura: AuraCardContext
   columns: string[]
   onDelete: (id: string) => void
   onMove: (id: string, status: string) => void
@@ -273,6 +298,10 @@ function Card({
   const summary = task.latest_summary || task.body
   const fallback = useDefaultAssignee()
   const arc = arcState(task, fallback)
+  const since = usePhaseStart(task, aura.scope, aura.board)
+  const alert = useAuraAlert(task, since, aura.failed.has(task.id))
+  const hue = alert.tone ? ALERT_HUE[alert.tone] : null
+  const title = isWaitingInfo(task) ? stripWaitingTag(task.title) : task.title
 
   return (
     <ContextMenu>
@@ -297,7 +326,14 @@ function Card({
             event.dataTransfer.setDragImage(event.currentTarget, event.nativeEvent.offsetX, event.nativeEvent.offsetY)
             setDragging(true)
           }}
-          style={{ '--kanban-tone': meta.tone, borderLeftColor: meta.tone } as CSSProperties}
+          style={
+            {
+              '--kanban-tone': meta.tone,
+              borderLeftColor: hue ?? meta.tone,
+              ...(hue && !selected ? { borderColor: hue, boxShadow: `inset 0 0 0 1px ${hue}` } : {})
+            } as CSSProperties
+          }
+          title={alert.tip || undefined}
         >
           {/* Machine-activity arc: animates ONLY while an agent is actually on
               the card (claimed + working; amber when the heartbeat is gone).
@@ -307,10 +343,13 @@ function Card({
           {(arc === 'running' || arc === 'stale') && !dragging && !selected && (
             <span aria-hidden className={cn('kanban-arc', arc === 'stale' && 'kanban-arc--stale')} />
           )}
+          <ScheduleLine task={task} />
+          <AlertLine alert={alert} />
           <KanbanCardBadges card={task} tenants={tenants} />
           <span className="line-clamp-2 text-[0.8125rem] font-medium leading-snug text-foreground">
-            {task.title || task.id}
+            {title || task.id}
           </span>
+          <DecisionText label={decisionLabel(task, aura.decisions, aura.board)} />
           {summary && (
             <span className="line-clamp-2 text-[0.6875rem] leading-snug text-(--ui-text-tertiary)">{summary}</span>
           )}
@@ -348,6 +387,7 @@ function Card({
 // ── column ───────────────────────────────────────────────────────────────────
 
 function Column({
+  aura,
   collapsed,
   column,
   columns,
@@ -361,6 +401,7 @@ function Column({
   selected,
   tenants
 }: {
+  aura: AuraCardContext
   collapsed: boolean
   column: { name: string; tasks: KanbanTask[] }
   columns: string[]
@@ -378,7 +419,9 @@ function Column({
   const [over, setOver] = useState(false)
   const meta = columnMeta(column.name)
   const label = columnLabel(k, column.name)
-  const locked = isLockedTarget(column.name)
+  const note = columnNote(k, column.name)
+  // The "Chờ thông tin" lane is a view of Ready, not a status: no drops, no adds.
+  const locked = isLockedTarget(column.name) || column.name === WAITING_INFO
   const byProfile = useValue($lanesByProfile)
 
   // The dashboard's "lanes by profile": sub-group Running by assignee so a
@@ -477,6 +520,11 @@ function Column({
           <Codicon name="chevron-left" size="0.75rem" />
         </button>
       </header>
+      {note && column.tasks.length > 0 && (
+        <p className="mb-1.5 px-1 text-[0.6875rem] leading-snug text-(--ui-text-tertiary)" data-lane-note={column.name}>
+          {note}
+        </p>
+      )}
       <div className="relative flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
         {lanes
           ? lanes.map(([assignee, tasks]) => (
@@ -488,6 +536,7 @@ function Column({
                 </div>
                 {tasks.map(task => (
                   <Card
+                    aura={aura}
                     columns={columns}
                     key={task.id}
                     onDelete={onDelete}
@@ -503,6 +552,7 @@ function Column({
             ))
           : column.tasks.map(task => (
               <Card
+                aura={aura}
                 columns={columns}
                 key={task.id}
                 onDelete={onDelete}
@@ -1201,8 +1251,51 @@ export function KanbanBoardPage() {
       (!tenant || task.tenant === tenant) &&
       (!assignee || task.assignee === assignee)
 
-    return { ...board, columns: board.columns.map(col => ({ ...col, tasks: col.tasks.filter(keep) })) }
+    return {
+      ...board,
+      // AuraSoft: Scheduled sorted by run time (display only), "[Chờ thông tin]" in its own lane.
+      columns: auraColumns(board.columns.map(col => ({ ...col, tasks: col.tasks.filter(keep) })))
+    }
   }, [board, search, tenant, assignee])
+
+  const decisions = useDecisionLinks(scope, slug)
+  const [failedIds, setFailedIds] = useState<ReadonlySet<string>>(new Set())
+
+  const aura = useMemo<AuraCardContext>(
+    () => ({ board: slug, decisions, failed: failedIds, scope }),
+    [slug, decisions, failedIds, scope]
+  )
+
+  const markFailed = (id: string, failed: boolean) =>
+    setFailedIds(prev => {
+      if (prev.has(id) === failed) {
+        return prev
+      }
+
+      const next = new Set(prev)
+
+      if (failed) {
+        next.add(id)
+      } else {
+        next.delete(id)
+      }
+
+      return next
+    })
+
+  // Back on the tab: refresh the board at once (labels recompute with the
+  // shared minute clock in aura-ui.tsx; open drafts are untouched).
+  useEffect(() => {
+    const onVisible = () => {
+      if (!document.hidden) {
+        void qc.invalidateQueries({ queryKey: boardKey(scope, slug, archived) })
+      }
+    }
+
+    document.addEventListener('visibilitychange', onVisible)
+
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [qc, scope, slug, archived])
 
   const total = filtered?.columns.reduce((sum, col) => sum + col.tasks.length, 0) ?? 0
 
@@ -1218,13 +1311,15 @@ export function KanbanBoardPage() {
 
       return { previous }
     },
-    onError: (err, _vars, context) => {
+    onError: (err, vars, context) => {
       if (context?.previous) {
         qc.setQueryData(boardKey(scope, slug, archived), context.previous)
       }
 
+      markFailed(vars.id, true)
       host.notify({ kind: 'error', message: errText(err) })
     },
+    onSuccess: (_data, vars) => markFailed(vars.id, false),
     onSettled: (_data, _err, vars) => {
       void qc.invalidateQueries({ queryKey: boardKeyPrefix(scope) })
       void qc.invalidateQueries({ queryKey: taskKey(scope, slug, vars.id) })
@@ -1418,6 +1513,7 @@ export function KanbanBoardPage() {
 
             return (
               <Column
+                aura={aura}
                 collapsed={laneOverrides[col.name] ?? auto}
                 column={col}
                 columns={columnNames}
@@ -1441,7 +1537,10 @@ export function KanbanBoardPage() {
         <SelectionBar
           columns={columnNames}
           onClear={() => setSelected(new Set())}
-          onDone={failed => setSelected(new Set(failed))}
+          onDone={failed => {
+            setSelected(new Set(failed))
+            setFailedIds(new Set(failed))
+          }}
           selected={selected}
         />
       )}

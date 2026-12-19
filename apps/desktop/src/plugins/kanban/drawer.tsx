@@ -57,6 +57,8 @@ import {
   uploadAttachment,
   useKanbanScope
 } from './api'
+import { ALERT_HUE, auraAlert, decisionLabel, fanpageParts, hasPhase, isWaitingInfo, phaseStart } from './aura-status'
+import { AlertLine, DecisionText, FanpagePostPreview, ScheduleLine, useDecisionLinks, useNowSeconds } from './aura-ui'
 import { type InboxReceipt, inboxReceipts, isHumanAuthor, splitComments, stripBriefTag } from './comment-split'
 import { ModelOverrideField, overridePatch } from './model-override'
 import {
@@ -431,10 +433,21 @@ function CommentComposer({
   )
 }
 
-function DescriptionSection({ body, onSave }: { body: null | string | undefined; onSave: (body: string) => void }) {
+function DescriptionSection({
+  body,
+  board,
+  onSave
+}: {
+  body: null | string | undefined
+  board: string
+  onSave: (body: string) => void
+}) {
   const k = useKanban()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
+  // Default board: "Fanpage | …" bodies (or parts after ---AURA-POST---) read
+  // as the Facebook post they will become; the rest stays markdown.
+  const parts = fanpageParts(body, board)
 
   return (
     <Section
@@ -471,6 +484,16 @@ function DescriptionSection({ body, onSave }: { body: null | string | undefined;
           >
             {k.save}
           </Button>
+        </div>
+      ) : parts ? (
+        <div className="flex min-w-0 flex-col" data-aura-post-body="true">
+          {parts.map((part, i) =>
+            part.kind === 'post' ? (
+              <FanpagePostPreview body={part.text} key={`${i}:${part.text}`} />
+            ) : (
+              <TaskMarkdown key={i} text={part.text} />
+            )
+          )}
         </div>
       ) : body ? (
         <TaskMarkdown text={body} />
@@ -995,6 +1018,10 @@ export function TaskDrawer({
   const task = detail?.task
   const running = task?.status === 'running'
   const defaultAssignee = useDefaultAssignee()
+  // AuraSoft: the minute clock re-renders labels in place (drafts below keep
+  // their local state); tickets come from the founder's approval ledger.
+  const now = useNowSeconds()
+  const decisions = useDecisionLinks(scope, slug)
 
   const { data: log } = useQuery({
     enabled: query => !!id && routedToScope(query),
@@ -1083,6 +1110,9 @@ export function TaskDrawer({
   // older backends, where the chips fall back to short ids.
   const linkTitles = new Map((detail?.link_tasks ?? []).map(linked => [linked.id, linked.title]))
   const founderBrief = detail ? splitComments(detail.comments).brief : null
+  const since = task && detail && hasPhase(task.status) ? phaseStart(task, detail.events) : null
+  const alert = task ? auraAlert(task, now, since) : null
+  const waitingInfo = task ? isWaitingInfo(task) : false
 
   const move = (status: string) => {
     if (!task || status === task.status) {
@@ -1174,6 +1204,9 @@ export function TaskDrawer({
           <DialogTitle className="leading-snug" data-selectable-text="true">
             {task ? task.title || task.id : shortId(id)}
           </DialogTitle>
+          {task && <ScheduleLine detail task={task} />}
+          {alert && <AlertLine alert={alert} />}
+          {task && <DecisionText label={decisionLabel(task, decisions, slug)} />}
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col" data-selectable-text="true">
@@ -1184,12 +1217,20 @@ export function TaskDrawer({
               <Loader type="lemniscate-bloom" />
             </div>
           ) : (
-            <div className="flex min-h-0 flex-1">
-              <div className="min-w-0 flex-1 overflow-y-auto px-5 pb-5">
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto sm:flex-row sm:overflow-hidden">
+              <div className="min-w-0 px-5 pb-5 sm:flex-1 sm:overflow-y-auto">
                 <div className="flex flex-col gap-5">
                   {founderBrief && <FounderBrief comment={founderBrief} />}
 
-                  {task.status === 'ready' && !task.assignee && !defaultAssignee && (
+                  {waitingInfo && (
+                    <Callout icon="question" title={k.aura.waitingInfo.label} tone={ALERT_HUE.blue}>
+                      <p className="text-[0.75rem] leading-relaxed text-(--ui-text-secondary)">
+                        {k.aura.waitingInfo.hint}
+                      </p>
+                    </Callout>
+                  )}
+
+                  {task.status === 'ready' && !task.assignee && !defaultAssignee && !waitingInfo && (
                     <Callout title={k.readyUnassignedTitle} tone={SEVERITY_TONE.warning}>
                       <p className="text-[0.6875rem] leading-relaxed text-(--ui-text-secondary)">
                         {k.readyUnassignedBody}
@@ -1213,6 +1254,7 @@ export function TaskDrawer({
                   )}
 
                   <DescriptionSection
+                    board={slug}
                     body={task.body}
                     onSave={body => void mutate(() => patchTask(task.id, { body }))()}
                   />
@@ -1240,7 +1282,7 @@ export function TaskDrawer({
                   />
                 </div>
               </div>
-              <aside className="flex w-64 shrink-0 flex-col gap-4 overflow-y-auto border-l border-(--ui-stroke-tertiary) px-4 pb-5">
+              <aside className="flex w-full shrink-0 flex-col gap-4 border-t border-(--ui-stroke-tertiary) px-4 pt-4 pb-5 sm:w-64 sm:overflow-y-auto sm:border-t-0 sm:border-l sm:pt-0">
                 <MetaRow label={k.assignee}>
                   <AssigneeMenu
                     current={task.assignee}
