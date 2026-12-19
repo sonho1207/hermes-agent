@@ -68,6 +68,7 @@ export type AuraMessages = {
     todoWaiting: string
   }
   wait: { underMinute: string; minutes: string; hours: string; since: string }
+  history: { more: string; loading: string }
   decision: { title: string; pending: string; approved: string; rejected: string; revision: string; via: string }
   post: {
     checking: string
@@ -85,6 +86,7 @@ export const AURA_VI: AuraMessages = {
   runAt: 'Lịch chạy',
   scheduledHint: 'Giờ Việt Nam · Lịch sắp chạy gần nhất trước',
   waitingInfo: { label: 'Chờ thông tin', hint: 'Bổ sung dữ liệu trong bình luận hoặc gửi mã thẻ qua Telegram.' },
+  history: { more: 'Xem thêm · còn {n} thẻ cũ hơn', loading: 'Đang tải thêm…' },
   alert: {
     failed: 'Cập nhật không thành công · mở thẻ để kiểm tra',
     review: 'Chờ duyệt',

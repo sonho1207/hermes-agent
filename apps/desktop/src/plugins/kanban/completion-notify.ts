@@ -99,7 +99,10 @@ async function ensureBaseline(slug: string): Promise<void> {
   baselinePending.add(slug)
 
   try {
-    const board = (await rest!<{ latest_event_id?: unknown }>(`/board?board=${encodeURIComponent(slug)}`)) as {
+    // Only the event tail is needed: done_limit=1 skips shipping the whole history lane.
+    const board = (await rest!<{ latest_event_id?: unknown }>(
+      `/board?done_limit=1&board=${encodeURIComponent(slug)}`
+    )) as {
       latest_event_id?: unknown
     }
 

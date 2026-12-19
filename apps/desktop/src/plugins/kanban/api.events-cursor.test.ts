@@ -38,7 +38,7 @@ describe('kanban event cursor', () => {
     })
 
     const rest = async <T>(path: string, _opts?: PluginRestOptions): Promise<T> => {
-      if (path === '/board?board=ops') {
+      if (path === '/board?done_limit=50&board=ops') {
         return board as Promise<T>
       }
 
@@ -83,11 +83,11 @@ describe('kanban event cursor', () => {
     })
 
     const rest = async <T>(path: string, _opts?: PluginRestOptions): Promise<T> => {
-      if (path === '/board?board=ops') {
+      if (path === '/board?done_limit=50&board=ops') {
         return ops as Promise<T>
       }
 
-      if (path === '/board?board=ship') {
+      if (path === '/board?done_limit=50&board=ship') {
         return BOARD(7) as T
       }
 

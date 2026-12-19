@@ -111,7 +111,7 @@ describe('default board event notifications', () => {
     resolveBoards({ current: 'late' })
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(socket).toHaveBeenCalledTimes(change === 'selection' ? 1 : 0)
-    expect(rest).not.toHaveBeenCalledWith('/board?board=late')
+    expect(rest).not.toHaveBeenCalledWith('/board?done_limit=50&board=late')
   })
 
   it('does not resolve or override a caller-selected board', async () => {
@@ -146,7 +146,7 @@ describe('default board event notifications', () => {
     latest = 101
     frame({ cursor: 101, events: [{ id: 101, kind: 'heartbeat', task_id: 'task' }] })
     await vi.waitFor(() =>
-      expect(rest.mock.calls.filter(([path]) => path === '/board?board=heartbeat-board')).toHaveLength(2)
+      expect(rest.mock.calls.filter(([path]) => /^\/board\?done_limit=(50|1)&board=heartbeat-board$/.test(path))).toHaveLength(2)
     )
     latest = 102
     frame({
@@ -174,7 +174,7 @@ describe('default board event notifications', () => {
         return { current: 'default', boards: [{ slug: 'default' }] }
       }
 
-      if (path === '/board?board=default' || path === '/board') {
+      if (/^\/board\?done_limit=(50|1)(&board=default)?$/.test(path)) {
         return { latest_event_id: latest }
       }
 
@@ -190,7 +190,9 @@ describe('default board event notifications', () => {
     // first-live-frame baseline seeding is separately owned by PR #116236.
     latest = 101
     callbacks[0]({ cursor: 101, events: [{ id: 101, kind: 'created' }] })
-    await vi.waitFor(() => expect(rest.mock.calls.filter(([path]) => path === '/board?board=default')).toHaveLength(2))
+    await vi.waitFor(() =>
+      expect(rest.mock.calls.filter(([path]) => /^\/board\?done_limit=(50|1)&board=default$/.test(path))).toHaveLength(2)
+    )
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(doors.notify).not.toHaveBeenCalled()
     latest = 102

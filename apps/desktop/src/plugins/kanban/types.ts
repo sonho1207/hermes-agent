@@ -50,6 +50,8 @@ export interface KanbanTask {
 export interface KanbanColumn {
   name: string
   tasks: KanbanTask[]
+  /** Cards in the lane on the server; history lanes (done/archived) may ship fewer (`done_limit`). */
+  total?: number
 }
 
 export interface KanbanBoard {

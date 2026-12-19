@@ -79,6 +79,21 @@ export function movePinnedBoard(slug: string, target: string): void {
   $pinnedBoards.set(next)
 }
 
+/** History lanes (done/archived) load newest-first, one page at a time: the
+ *  board no longer ships every finished card on each load. "Xem thêm" raises
+ *  the limit. Session-only; reset to one page on board switch. */
+export const DONE_PAGE = 50
+export const $doneLimit = atom<number>(DONE_PAGE)
+
+/** Load the next page of history cards, or up to `upTo` (e.g. all, for a search). */
+export function showMoreDone(upTo?: number): void {
+  const next = upTo ?? $doneLimit.get() + DONE_PAGE
+
+  if (next > $doneLimit.get()) {
+    $doneLimit.set(next)
+  }
+}
+
 /** Whether the "how this board works" intro was dismissed. Persisted. */
 export const $introDismissed = atom<boolean>(false)
 
@@ -154,7 +169,13 @@ function eventsUrl(slug: string, since: number | undefined): string {
 }
 
 function boardSnapshotPath(slug: string): string {
-  return slug ? `/board?board=${encodeURIComponent(slug)}` : '/board'
+  const params = new URLSearchParams({ done_limit: String($doneLimit.get()) })
+
+  if (slug) {
+    params.set('board', slug)
+  }
+
+  return `/board?${params.toString()}`
 }
 
 /** Cache-scope id for the active connection — the segment every query key
@@ -429,7 +450,12 @@ export const orchestrationKey = (scope: string) => ['kanban', 'orchestration', s
 // ── reads ─────────────────────────────────────────────────────────────────────
 
 export const fetchBoard = (archived: boolean) =>
-  call<KanbanBoard>(withBoard('/board', archived ? { include_archived: 'true' } : {}))
+  call<KanbanBoard>(
+    withBoard('/board', {
+      ...(archived ? { include_archived: 'true' } : {}),
+      done_limit: String($doneLimit.get())
+    })
+  )
 
 export const fetchTask = async (id: string) => {
   const downloadAttachment = captureGatewayFileDownload()

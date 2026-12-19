@@ -90,7 +90,7 @@ describe('authoritative baseline', () => {
 
     expect(fired).toBe(false)
     expect(hostMock.notify).not.toHaveBeenCalled()
-    expect(rest).toHaveBeenCalledWith('/board?board=smoke')
+    expect(rest).toHaveBeenCalledWith('/board?done_limit=1&board=smoke')
   })
 
   it('post-baseline completion notifies exactly once', async () => {
@@ -305,7 +305,7 @@ describe('board isolation', () => {
     const fired = await m.onKanbanEventsFrame('a', [ev(100, 'completed'), ev(150, 'completed')])
     expect(fired).toBe(false)
     expect(hostMock.notify).toHaveBeenCalledTimes(2)
-    const boardCalls = rest.mock.calls.filter(call => String(call[0]).startsWith('/board?board=a'))
+    const boardCalls = rest.mock.calls.filter(call => String(call[0]).startsWith('/board?done_limit=1&board=a'))
     expect(boardCalls).toHaveLength(1)
   })
 })

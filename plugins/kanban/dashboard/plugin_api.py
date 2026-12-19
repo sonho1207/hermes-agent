@@ -337,9 +337,13 @@ def get_board(
     include_archived: bool = Query(False),
     board: Optional[str] = _BOARD_Q,
     workflow_template_id: Optional[str] = Query(None, description="Restrict to tasks using this workflow template id"),
-    current_step_key: Optional[str] = Query(None, description="Restrict to tasks at this workflow step key")):
+    current_step_key: Optional[str] = Query(None, description="Restrict to tasks at this workflow step key"),
+    done_limit: Optional[int] = Query(None, ge=1, le=100_000, description="Keep only the N most recently completed cards in the history columns (done/archived)")):
     """Full board grouped by status column; omitting ``board`` uses the active board
-    (``HERMES_KANBAN_BOARD`` env → on-disk ``current`` pointer → ``default``)."""
+    (``HERMES_KANBAN_BOARD`` env → on-disk ``current`` pointer → ``default``).
+
+    ``done_limit`` trims the history columns to the newest N cards (each column still reports
+    its full ``total``), so a long-lived board does not ship every finished card on load."""
     with _board_conn(board) as (board, conn):
         tasks = kanban_db.list_tasks(
             conn, tenant=tenant, include_archived=include_archived,
@@ -383,6 +387,9 @@ def get_board(
         # into the "completed_at DESC NULLS LAST, id DESC" SQL key.
         columns["done"].sort(key=lambda d: d["id"], reverse=True)
         columns["done"].sort(key=lambda d: (d["completed_at"] is None, -(d["completed_at"] or 0)))
+        if "archived" in columns:  # history too: newest first, so done_limit keeps the latest
+            columns["archived"].sort(key=lambda d: d["id"], reverse=True)
+            columns["archived"].sort(key=lambda d: (d["completed_at"] is None, -(d["completed_at"] or 0)))
 
         # Queue columns keep list_tasks' dispatch order (priority DESC, created_at ASC).
         tenants = [r["tenant"] for r in conn.execute("SELECT DISTINCT tenant FROM tasks WHERE tenant IS NOT NULL ORDER BY tenant")]
@@ -393,10 +400,18 @@ def get_board(
         # lane immediately, matching the assignee picker at /assignees
         # which already uses this helper.
         assignees = [entry["name"] for entry in kanban_db.known_assignees(conn)]
+        totals = {name: len(columns[name]) for name in columns}
+        if isinstance(done_limit, int):  # direct callers may leave the Query() default
+            for name in _HISTORY_COLUMNS:
+                if name in columns:
+                    columns[name] = columns[name][:done_limit]
         return {
-            "columns": [{"name": name, "tasks": columns[name]} for name in columns], "tenants": tenants,
+            "columns": [{"name": name, "tasks": columns[name], "total": totals[name]} for name in columns],
+            "tenants": tenants,
             "assignees": assignees, "latest_event_id": int(latest_event_id), "now": int(time.time())}
 
+
+_HISTORY_COLUMNS = ("done", "archived")
 
 _read_board = coalesced_read(get_board)
 
@@ -408,6 +423,7 @@ async def get_board_endpoint(
     board: Optional[str] = _BOARD_Q,
     workflow_template_id: Optional[str] = Query(None, description="Restrict to tasks using this workflow template id"),
     current_step_key: Optional[str] = Query(None, description="Restrict to tasks at this workflow step key"),
+    done_limit: Optional[int] = Query(None, ge=1, le=100_000, description="Newest N cards per history column"),
 ):
     # Resolve selection before keying so a board switch cannot join an older read.
     return await _read_board(
@@ -416,6 +432,7 @@ async def get_board_endpoint(
         board=board or kanban_db.get_current_board(),
         workflow_template_id=workflow_template_id,
         current_step_key=current_step_key,
+        done_limit=done_limit,
     )
 
 

@@ -65,6 +65,7 @@ import {
 import {
   $boardSlug,
   $collapsedLanes,
+  $doneLimit,
   $introDismissed,
   $lanesByProfile,
   boardKey,
@@ -73,12 +74,14 @@ import {
   bulkTasks,
   createTask,
   deleteTask,
+  DONE_PAGE,
   estimateNew,
   fetchBoard,
   fetchBoards,
   fetchProfiles,
   patchTask,
   profilesKey,
+  showMoreDone,
   taskKey,
   useKanbanScope
 } from './api'
@@ -96,6 +99,7 @@ import { BoardSwitcher } from './board-switcher'
 import { TaskDrawer } from './drawer'
 import { EMPTY_OVERRIDE, ModelOverrideField, overrideCreateFields, type TaskModelOverride } from './model-override'
 import { OrchestrationPanel } from './orchestration'
+import { AURA_VI } from './i18n'
 import { columnMeta, type KanbanBoard, type KanbanTask, type TaskEstimate } from './types'
 import {
   $newTaskLane,
@@ -391,11 +395,14 @@ function Column({
   collapsed,
   column,
   columns,
+  hidden = 0,
+  loadingMore = false,
   onAdd,
   onDelete,
   onDropTask,
   onMove,
   onOpen,
+  onShowMore,
   onToggle,
   onToggleSelect,
   selected,
@@ -405,17 +412,23 @@ function Column({
   collapsed: boolean
   column: { name: string; tasks: KanbanTask[] }
   columns: string[]
+  /** History cards on the server not loaded yet (done/archived pages). */
+  hidden?: number
+  loadingMore?: boolean
   onAdd: (status: string) => void
   onDelete: (id: string) => void
   onDropTask: (id: string, status: string) => void
   onMove: (id: string, status: string) => void
   onOpen: (id: string) => void
+  onShowMore?: () => void
   onToggle: () => void
   onToggleSelect: (id: string) => void
   selected: ReadonlySet<string>
   tenants: readonly string[]
 }) {
   const k = useKanban()
+  // Lane count = loaded (after filters) + not-yet-loaded history cards.
+  const count = column.tasks.length + hidden
   const [over, setOver] = useState(false)
   const meta = columnMeta(column.name)
   const label = columnLabel(k, column.name)
@@ -491,9 +504,7 @@ function Column({
         <span className="text-[0.6875rem] font-medium uppercase tracking-wide text-(--ui-text-tertiary) [writing-mode:vertical-rl]">
           {label}
         </span>
-        {column.tasks.length > 0 && (
-          <span className="text-[0.625rem] tabular-nums text-(--ui-text-quaternary)">{column.tasks.length}</span>
-        )}
+        {count > 0 && <span className="text-[0.625rem] tabular-nums text-(--ui-text-quaternary)">{count}</span>}
       </button>
     )
   }
@@ -510,7 +521,7 @@ function Column({
             {label}
           </span>
         </Tip>
-        <span className="text-[0.625rem] tabular-nums text-(--ui-text-quaternary)">{column.tasks.length}</span>
+        <span className="text-[0.625rem] tabular-nums text-(--ui-text-quaternary)">{count}</span>
         <button
           aria-label={k.collapse(label)}
           className="ml-auto grid size-5 place-items-center rounded text-(--ui-text-tertiary) opacity-0 transition-opacity hover:bg-(--chrome-action-hover) hover:text-foreground focus-visible:opacity-100 group-hover/col:opacity-100"
@@ -564,6 +575,17 @@ function Column({
                 tenants={tenants}
               />
             ))}
+        {hidden > 0 && onShowMore && (
+          <button
+            className="flex shrink-0 items-center justify-center rounded-md border border-(--ui-stroke-secondary) py-1.5 text-[0.6875rem] text-(--ui-text-secondary) transition-colors hover:bg-(--chrome-action-hover) hover:text-foreground disabled:opacity-60"
+            data-show-more={column.name}
+            disabled={loadingMore}
+            onClick={onShowMore}
+            type="button"
+          >
+            {loadingMore ? AURA_VI.history.loading : AURA_VI.history.more.replace('{n}', String(hidden))}
+          </button>
+        )}
         {/* Jira-style lane add — dashed, faded in on lane hover. Opacity (not
             display) so it always holds its slot and never thrashes layout.
             Locked lanes get none: you can't create into a system state. */}
@@ -577,7 +599,7 @@ function Column({
             <Codicon name="add" size="0.8rem" />
           </button>
         )}
-        {column.tasks.length === 0 && (
+        {column.tasks.length === 0 && hidden === 0 && (
           <div className="pointer-events-none absolute inset-0 grid place-items-center text-[0.6875rem] text-(--ui-text-quaternary)">
             {k.empty}
           </div>
@@ -1158,11 +1180,41 @@ export function KanbanBoardPage() {
 
   // Live updates ride the events socket (bindApi); this interval is only the
   // slow heartbeat for socketless paths (OAuth remotes, dropped connections).
-  const { data: board, error } = useQuery({
+  const { data: board, error, isFetching } = useQuery({
     queryFn: () => fetchBoard(archived),
     queryKey: boardKey(scope, slug, archived),
     refetchInterval: 60_000
   })
+
+  // History lanes page in (DONE_PAGE at a time). The query key stays the same
+  // so live invalidation keeps working; a bigger limit just refetches it.
+  const doneLimit = useValue($doneLimit)
+  const firstLimit = useRef(doneLimit)
+
+  // Leaving the page or switching board drops back to one page of history.
+  useEffect(() => () => $doneLimit.set(DONE_PAGE), [slug])
+
+  useEffect(() => {
+    if (doneLimit !== firstLimit.current) {
+      firstLimit.current = doneLimit
+      void qc.invalidateQueries({ queryKey: boardKey(scope, slug, archived) })
+    }
+  }, [doneLimit, qc, scope, slug, archived])
+
+  // Cards the server holds beyond what it shipped, per lane (done/archived).
+  const hiddenByLane = useMemo(() => {
+    const out: Record<string, number> = {}
+
+    for (const col of board?.columns ?? []) {
+      const extra = (col.total ?? col.tasks.length) - col.tasks.length
+
+      if (extra > 0) {
+        out[col.name] = extra
+      }
+    }
+
+    return out
+  }, [board])
 
   const [openId, setOpenId] = useState<null | string>(null)
   const [addStatus, setAddStatus] = useState<null | string>(null)
@@ -1298,6 +1350,19 @@ export function KanbanBoardPage() {
   }, [qc, scope, slug, archived])
 
   const total = filtered?.columns.reduce((sum, col) => sum + col.tasks.length, 0) ?? 0
+
+  // A search must reach old cards too: load the whole history while searching.
+  useEffect(() => {
+    if (!search.trim() || !board) {
+      return
+    }
+
+    const all = Math.max(0, ...board.columns.map(col => col.total ?? 0))
+
+    if (Object.keys(hiddenByLane).length > 0) {
+      showMoreDone(all)
+    }
+  }, [search, board, hiddenByLane])
 
   const moveMut = useMutation({
     mutationFn: ({ id, status }: { id: string; status: string }) => patchTask(id, { status }),
@@ -1517,12 +1582,15 @@ export function KanbanBoardPage() {
                 collapsed={laneOverrides[col.name] ?? auto}
                 column={col}
                 columns={columnNames}
+                hidden={hiddenByLane[col.name] ?? 0}
                 key={col.name}
+                loadingMore={isFetching && doneLimit > (board?.columns.find(c => c.name === col.name)?.tasks.length ?? 0)}
                 onAdd={setAddStatus}
                 onDelete={id => deleteMut.mutate(id)}
                 onDropTask={onMove}
                 onMove={onMove}
                 onOpen={setOpenId}
+                onShowMore={() => showMoreDone()}
                 onToggle={() => toggleLane(col.name, auto)}
                 onToggleSelect={toggleSelect}
                 selected={selected}
