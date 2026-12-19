@@ -83,6 +83,68 @@ def test_binary_partial_range_and_sse_pass_through():
     assert "content-encoding" not in r.headers
 
 
+def _passthrough_app():
+    from starlette.responses import RedirectResponse
+
+    async def redirect(request):
+        return RedirectResponse("/login?next=%2F", status_code=302)
+
+    async def missing(request):
+        return JSONResponse({"detail": "Not Found " + BIG}, status_code=404)
+
+    async def not_modified(request):
+        return Response(status_code=304)
+
+    async def octet(request):
+        return Response(b"\0" * 50_000, media_type="application/octet-stream")
+
+    async def icon(request):
+        return Response(b"\0" * 50_000, media_type="image/x-icon")
+
+    async def octet_stream(request):
+        async def chunks():
+            for _ in range(3):
+                yield b"\1" * 20_000
+
+        return StreamingResponse(chunks(), media_type="application/octet-stream")
+
+    app = Starlette(
+        routes=[
+            Route("/", redirect),
+            Route("/missing", missing),
+            Route("/etag", not_modified),
+            Route("/blob", octet),
+            Route("/favicon.ico", icon),
+            Route("/blob-stream", octet_stream),
+        ]
+    )
+    app.add_middleware(CompressibleGZipMiddleware)
+    return TestClient(app, raise_server_exceptions=True)
+
+
+def test_non_compressible_responses_keep_status_and_body_with_gzip_client():
+    # Regression: with Starlette 1.9 these returned HTTP 500 ("Expected ASGI message
+    # 'http.response.start', but got 'http.response.body'") for any gzip-capable browser.
+    c = _passthrough_app()
+    expected = {
+        "/": (302, 0),
+        "/missing": (404, None),
+        "/etag": (304, 0),
+        "/blob": (200, 50_000),
+        "/favicon.ico": (200, 50_000),
+        "/blob-stream": (200, 60_000),
+    }
+    for path, (status, size) in expected.items():
+        with c.stream("GET", path, headers=GZ, follow_redirects=False) as r:
+            raw = b"".join(r.iter_raw())
+        assert r.status_code == status, path
+        assert "content-encoding" not in r.headers, path
+        if size is not None:
+            assert len(raw) == size, path
+    r = c.get("/", headers=GZ, follow_redirects=False)
+    assert r.headers["location"] == "/login?next=%2F"
+
+
 def test_web_server_registers_middleware_inside_cors():
     # Source-level: importing web_server touches the host's runtime paths, which the suite's
     # real-home guard forbids. CORS must stay outermost (added last), gzip right inside it.

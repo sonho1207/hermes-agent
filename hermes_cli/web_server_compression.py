@@ -49,12 +49,24 @@ def _is_compressible(message: Message) -> bool:
 
 
 class _CompressibleGZipResponder(GZipResponder):
+    """Pass non-compressible responses straight through; delegate the rest to Starlette.
+
+    The pass-through is handled here rather than by flipping Starlette's internal flags:
+    Starlette holds back ``http.response.start`` until it sees the body, and across versions
+    (1.3 vs 1.9) it differs in whether an "excluded" response's start message has already
+    been sent. Setting the flag after the fact made redirects, 304/404 and other
+    non-200 responses emit a body without a start message (ASGI RuntimeError → HTTP 500).
+    """
+
+    _passthrough = False
+
     async def send_with_compression(self, message: Message) -> None:
-        if message["type"] == "http.response.start":
-            await super().send_with_compression(message)
-            if not _is_compressible(message):
-                # Reuse Starlette's pass-through branch for excluded content types.
-                self.content_type_is_excluded = True
+        if message["type"] == "http.response.start" and not _is_compressible(message):
+            self._passthrough = True
+            await self.send(message)
+            return
+        if self._passthrough:
+            await self.send(message)
             return
         await super().send_with_compression(message)
 
