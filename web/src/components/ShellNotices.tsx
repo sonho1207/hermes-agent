@@ -1,4 +1,3 @@
-import { useLocation } from "react-router";
 import type { StatusResponse } from "@/lib/api";
 import { DashboardDeprecatedBanner } from "@/components/DashboardDeprecatedBanner";
 import { DashboardMovingModal } from "@/components/DashboardMovingModal";
@@ -11,7 +10,7 @@ import { SharedMetricsConsentBanner } from "@/components/SharedMetricsConsentBan
 export function ShellNotices({ status }: { status: StatusResponse | null }) {
   return (
     <>
-      {useLocation().pathname === "/system" && <DashboardDeprecatedBanner />}
+      <DashboardDeprecatedBanner />
       <ProfileScopeBanner />
       <MemoryPressureBanner status={status} />
       <MultiplexStandaloneBanner status={status} />

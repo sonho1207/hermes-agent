@@ -65,6 +65,7 @@ export const FONT_CHOICES: FontChoice[] = [
     label: "Inter",
     category: "sans",
     stack: `"Inter", ${SYSTEM_SANS}`,
+    fontUrl: GF("Inter:wght@400;500;600;700"),
   },
   {
     id: "ibm-plex-sans",

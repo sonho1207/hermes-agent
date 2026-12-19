@@ -27,11 +27,3 @@ describe("dashboard presets derive from the shared palette table", () => {
     expect(contrastRatio(palette.midground.hex, palette.background.hex)).toBeGreaterThanOrEqual(3);
   });
 });
-it("opens with the local Inter TailPanel light palette", () => {
-  const theme = BUILTIN_THEMES.default;
-  expect(theme.palette.background.hex).toBe("#f1f5f9");
-  expect(theme.palette.midground.hex).toBe("#0f172a");
-  expect(theme.typography.fontSans).toContain("Inter");
-  expect(theme.typography.fontUrl).toBeUndefined();
-  expect(theme.colorOverrides?.primary).toBe("#2563eb");
-});

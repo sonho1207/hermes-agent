@@ -625,9 +625,7 @@
   function KanbanPage() {
     const { t } = useI18n();
     const kanbanDialogs = useKanbanDialogs(t);
-    const deepTask = new URLSearchParams(window.location.search).get('task');
-    const fromActions = /^t_[a-z0-9_-]+$/i.test(deepTask || '');
-    const [board, setBoard] = useState(() => fromActions ? 'default' : readSelectedBoard() || null);
+    const [board, setBoard] = useState(() => readSelectedBoard() || null);
     const [boardList, setBoardList] = useState([]);      // [{slug, name, counts, ...}]
     const [showNewBoard, setShowNewBoard] = useState(false);
     const [showBoardSettings, setShowBoardSettings] = useState(false);
@@ -640,22 +638,6 @@
     // renamed the grid data to `kanbanBoard` so the more useful name
     // (`board`) belongs to the selected slug.
     const boardData = kanbanBoard;
-    const [decisionLinks,setDecisionLinks]=useState({});
-    useEffect(function(){
-      if(board!=='default')return;
-      let active=true;
-      const update=()=>SDK.fetchJSON('/api/aura/requests').then(rows=>{
-        const links={};
-        for(const row of rows){
-          const match=/^\[(t_[a-z0-9_-]+)\] /i.exec(row.title);
-          if(!match||links[match[1]]||!(/^[a-f0-9]{32}$/i.test(row.id)))continue;
-          links[match[1]]={id:row.id,profile:row.profile,status:row.status};
-        }
-        if(active)setDecisionLinks(links);
-      }).catch(()=>{if(active)setDecisionLinks({});});
-      update();const timer=setInterval(update,12000);
-      return ()=>{active=false;clearInterval(timer)};
-    },[board]);
     const setBoardData = setKanbanBoard;
     const [config, setConfig] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -668,7 +650,7 @@
     const [laneByProfile, setLaneByProfile] = useState(true);
     const [configApplied, setConfigApplied] = useState(false);
 
-    const [selectedTaskId, setSelectedTaskId] = useState(fromActions ? deepTask : null);
+    const [selectedTaskId, setSelectedTaskId] = useState(null);
     const [selectedIds, setSelectedIds] = useState(() => new Set());
     const [lastSelectedId, setLastSelectedId] = useState(null);
     const [failedIds, setFailedIds] = useState(() => new Set());
@@ -754,11 +736,7 @@
 
     useEffect(function () {
       loadBoard();
-      const refresh=()=>{if(!document.hidden)scheduleReload()};
-      const pulse=setInterval(refresh,60000);
-      document.addEventListener('visibilitychange',refresh);
       return function () {
-        clearInterval(pulse);document.removeEventListener('visibilitychange',refresh);
         if (reloadTimerRef.current) {
           clearTimeout(reloadTimerRef.current);
           reloadTimerRef.current = null;
@@ -850,17 +828,11 @@
         return true;
       };
       return Object.assign({}, boardData, {
-        columns: boardData.columns.flatMap(function(col) {
-          if(col.name==='scheduled')return [{...col,tasks:[...col.tasks].sort((a,b)=>(a.scheduled_until>0?a.scheduled_until:Infinity)-(b.scheduled_until>0?b.scheduled_until:Infinity)||b.created_at-a.created_at||a.id.localeCompare(b.id))}];
-          if (col.name !== 'ready') return [col];
-          const waiting = t => !t.assignee && /^\[Chờ thông tin\]\s*/i.test(t.title || '');
-          return [{...col, tasks:col.tasks.filter(t=>!waiting(t))},
-            {name:'waiting_info',tasks:col.tasks.filter(waiting)}];
-        }).map(function (col) {
-          return Object.assign({}, col, { tasks: col.tasks.filter(filterTask).map(t=>board==='default'&&decisionLinks[t.id]?.profile===t.assignee ? {...t,auraDecision:decisionLinks[t.id]} : t) });
+        columns: boardData.columns.map(function (col) {
+          return Object.assign({}, col, { tasks: col.tasks.filter(filterTask) });
         }),
       });
-    }, [boardData, tenantFilter, assigneeFilter, search, decisionLinks, board]);
+    }, [boardData, tenantFilter, assigneeFilter, search]);
 
     // --- actions ------------------------------------------------------------
     // Performs the actual move (optimistic UI + PATCH) once any required
@@ -1366,7 +1338,7 @@
           dialogProps: kanbanDialogs.dialogProps,
           dialogState: kanbanDialogs.dialogState,
         }),
-        h(BoardColumns, { boardSlug:board,
+        h(BoardColumns, {
           board: filteredBoard,
           boardMeta: boardList.find(function (item) { return item.slug === board; }) || null,
           laneByProfile,
@@ -2949,7 +2921,7 @@
       onMouseDown: handleMouseDown,
     },
       props.board.columns.map(function (col) {
-        return h(Column, { boardSlug:props.boardSlug,
+        return h(Column, {
           key: col.name,
           column: col,
           boardMeta: props.boardMeta,
@@ -2987,7 +2959,7 @@
       if (!colRef.current) return undefined;
       const el = colRef.current;
       function onTouchDrop(e) {
-        if (props.column.name !== 'waiting_info' && e.detail && e.detail.status === props.column.name) {
+        if (e.detail && e.detail.status === props.column.name) {
           const taskId = e.detail.taskId;
           if (props.selectedIds && props.selectedIds.has(taskId) && props.selectedIds.size > 1 && props.onMoveSelected) {
             props.onMoveSelected(props.column.name);
@@ -3030,9 +3002,8 @@
       });
     }, [props.column, props.laneByProfile]);
 
-    const waiting = props.column.name === 'waiting_info';
-    const colHelp = props.column.name==='scheduled' ? 'Giờ Việt Nam · Lịch sắp chạy gần nhất trước' : waiting ? 'Bổ sung dữ liệu trong bình luận hoặc gửi mã thẻ qua Telegram.' : getColumnHelp(t, props.column.name);
-    const colLabel = waiting ? 'Chờ thông tin' : getColumnLabel(t, props.column.name);
+    const colHelp = getColumnHelp(t, props.column.name);
+    const colLabel = getColumnLabel(t, props.column.name);
 
     return h("div", {
       ref: colRef,
@@ -3041,9 +3012,9 @@
         "hermes-kanban-column",
         dragOver ? "hermes-kanban-column--drop" : "",
       ),
-      onDragOver: waiting ? undefined : handleDragOver,
+      onDragOver: handleDragOver,
       onDragLeave: handleDragLeave,
-      onDrop: waiting ? undefined : handleDrop,
+      onDrop: handleDrop,
     },
       h("div", { className: "hermes-kanban-column-header",
                  title: colHelp || "" },
@@ -3057,13 +3028,13 @@
           },
           onClick: function (e) { e.stopPropagation(); },
         }),
-        h("span", { className: cn("hermes-kanban-dot", COLUMN_DOT[props.column.name]),style:waiting?{backgroundColor:"#d97706"}:undefined }),
+        h("span", { className: cn("hermes-kanban-dot", COLUMN_DOT[props.column.name]) }),
         h("span", { className: "hermes-kanban-column-label" },
           colLabel || props.column.name),
         h("span", { className: "hermes-kanban-column-count",
                     title: `${props.column.tasks.length} task${props.column.tasks.length === 1 ? "" : "s"} in this column` },
           props.column.tasks.length),
-        !waiting && h("button", {
+        h("button", {
           type: "button",
           className: "hermes-kanban-column-add",
           title: tx(t, "createTask", "Create task in this column"),
@@ -3093,7 +3064,7 @@
                     h("span", { className: "hermes-kanban-lane-count" }, lane.tasks.length),
                   ),
                   lane.tasks.map(function (tk) {
-                    return h(TaskCard, { boardSlug:props.boardSlug,
+                    return h(TaskCard, {
                       key: tk.id, task: tk,
                       selected: props.selectedIds.has(tk.id),
                       failed: props.failedIds && props.failedIds.has(tk.id),
@@ -3107,7 +3078,7 @@
                 );
               })
             : props.column.tasks.map(function (tk) {
-                return h(TaskCard, { boardSlug:props.boardSlug,
+                return h(TaskCard, {
                   key: tk.id, task: tk,
                   selected: props.selectedIds.has(tk.id),
                   failed: props.failedIds && props.failedIds.has(tk.id),
@@ -3126,67 +3097,25 @@
   // Card
   // -------------------------------------------------------------------------
 
-  function runWhen(t){
-    const ts=t.scheduled_until;
-    if(!Number.isFinite(ts)||ts<=0||!Number.isFinite(new Date(ts*1000).getTime()))return 'Chưa có giờ chạy';
-    const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Ho_Chi_Minh',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',day:'2-digit',month:'2-digit',year:'numeric'}).formatToParts(ts*1000);
-    const v=Object.fromEntries(parts.map(x=>[x.type,x.value]));
-    return `Lịch chạy: ${v.hour}:${v.minute}${v.second==='00'?'':':'+v.second} · ${v.day}/${v.month}/${v.year}`;
-  }
-  function runLabel(t,detail){
-    return t.status==='scheduled'?h('div',{className:detail?'aura-schedule-detail':'aura-run-at',title:'Giờ Việt Nam (UTC+7)',style:{padding:'6px 8px',marginBottom:6,borderLeft:'3px solid #3781e5',background:'rgba(66,142,238,.11)',fontWeight:600,fontSize:13,lineHeight:1.45,whiteSpace:'normal'}},runWhen(t)):null;
-  }
-  function auraAlert(t, now, since, failed) {
-    const run=t.status==='running', start=run?t.current_run_started_at:since;
-    function label(tone,text,at=start){
-      const sec=at>0?Math.max(0,Math.floor(now-at)):null;
-      const time=sec===null?'':sec<60?'dưới 1 phút':sec<3600?Math.floor(sec/60)+' phút':Math.floor(sec/3600)+' giờ '+Math.floor(sec%3600/60)+' phút';
-      const tip=text+(time?' · '+time+' (từ '+new Date(at*1000).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'})+' giờ Việt Nam)':'');
-      return {tone,text,time,tip};
-    }
-    if(failed)return label('red','Cập nhật không thành công · mở thẻ để kiểm tra',null);
-    if(['done','archived'].includes(t.status))return label('','',null);
-    if(t.status==='review')return label('blue','Chờ duyệt');
-    if((t.status==='ready'&&!t.assignee&&/^\[Chờ thông tin\]/i.test(t.title||''))||(t.status==='blocked'&&t.block_kind==='needs_input'))return label('blue','Chờ thông tin');
-    if(t.status==='blocked')return label('red','Bị chặn · cần gỡ vướng');
-    if(t.due_at>0 && t.due_at<now)return label('red','Quá hạn',t.due_at);
-    if(run){
-      if(start>0&&t.max_runtime_seconds>0&&now>start+t.max_runtime_seconds)return label('red','Lượt chạy vượt thời gian cho phép',start+t.max_runtime_seconds);
-      if(t.claim_expires>0&&now>t.claim_expires+120&&!(t.last_heartbeat_at>t.claim_expires))return label('red','Lượt xử lý đã hết hạn',t.claim_expires);
-      const last=start>0?Math.max(start,t.last_heartbeat_at||0):null;
-      if(last&&now-last>=600)return label('amber','Chưa thấy tín hiệu mới',last);
-      return label('','Đang thực hiện · lượt hiện tại');
-    }
-    if(t.status==='ready'&&t.consecutive_failures>0&&t.last_failure_error)return label('red','Lượt trước gặp lỗi · chờ chạy lại');
-    if(t.status==='ready')return label(since&&now-since>=3600?'amber':'','Chờ bắt đầu');
-    if(t.status==='todo')return label(since&&now-since>=604800?'amber':'','Chưa bắt đầu');
-    return label('','',null);
-  }
+  // Staleness tiers — amber after a grace window, red when clearly stuck.
+  // Values below are seconds.
+  const STALENESS = {
+    ready:   { amber: 1 * 60 * 60,   red: 24 * 60 * 60 },
+    running: { amber: 10 * 60,       red: 60 * 60 },
+    blocked: { amber: 1 * 60 * 60,   red: 24 * 60 * 60 },
+    todo:    { amber: 7 * 24 * 60 * 60, red: 30 * 24 * 60 * 60 },
+  };
 
-  // Only retain the timestamp, never the task detail. Bound simultaneous reads.
-  const alertJobs=[]; let alertBusy=0;
-  function drainAlerts(){
-    while(alertBusy<3&&alertJobs.length){const job=alertJobs.shift();alertBusy++;job().finally(()=>{alertBusy--;drainAlerts()})}
-  }
-  function usePhaseTime(t,board){
-    const [phase,save]=useState(null);
-    const key=JSON.stringify([board,t.id,t.status,t.current_run_id]);
-    useEffect(()=>{
-      const kinds={ready:['promoted','unblocked','promoted_manual','reclaimed','changes_requested'],review:['review_requested'],blocked:['blocked'],todo:['dependency_wait']};
-      if(!kinds[t.status]||!board)return;
-      let live=true;
-      alertJobs.push(async()=>{
-        if(!live)return;
-        try{
-          const d=await SDK.fetchJSON(withBoard(`${API}/tasks/${encodeURIComponent(t.id)}`,board));
-          if(!live||d.task.status!==t.status)return;
-          const e=d.events.slice().reverse().find(x=>kinds[t.status].includes(x.kind)||(x.kind==='status'&&x.payload?.status===t.status));
-          const at=e?.created_at||(!t.started_at&&!d.events.some(x=>['claimed','review_requested','blocked','scheduled','status'].includes(x.kind))?t.created_at:null);
-          save({key,at});
-        }catch{/* Unknown phase age must not create an alarm. */}
-      });drainAlerts();return ()=>{live=false};
-    },[key]);
-    return phase?.key===key?phase.at:null;
+  function stalenessClass(task) {
+    if (!task || !task.age) return "";
+    const age = task.status === "running"
+      ? task.age.started_age_seconds
+      : task.age.created_age_seconds;
+    const tier = STALENESS[task.status];
+    if (!tier || age == null) return "";
+    if (age >= tier.red)   return "hermes-kanban-card--stale-red";
+    if (age >= tier.amber) return "hermes-kanban-card--stale-amber";
+    return "";
   }
 
   function TaskCard(props) {
@@ -3242,36 +3171,28 @@
     };
 
     const progress = t.progress;
-    const phaseStart=usePhaseTime(t,props.boardSlug);
-    const alert=auraAlert(t,Math.floor(Date.now()/1000),phaseStart,props.failed);
-    const hue={red:'#dc2626',amber:'#d97706',blue:'#2563eb'}[alert.tone];
-    const waitInfo = t.status === 'ready' && !t.assignee && /^\[Chờ thông tin\]/i.test(t.title || '');
-    const needsAssignee = t.status === "ready" && !t.assignee && !waitInfo;
+    const needsAssignee = t.status === "ready" && !t.assignee;
 
     return h("div", {
       ref: cardRef,
       "data-task-id": t.id,
-      title:alert.tip||undefined,
-      style:hue?{borderRadius:12,boxShadow:'inset 0 0 0 2px '+hue,outline:'2px solid '+hue,outlineOffset:'-1px'}:undefined,
       className: cn(
         "hermes-kanban-card",
         props.selected ? "hermes-kanban-card--selected" : "",
         props.failed ? "hermes-kanban-card--failed" : "",
         props.draggingSource ? "hermes-kanban-card--dragging-source" : "",
-        alert.tone ? "aura-state-"+alert.tone : "",
+        stalenessClass(t),
       ),
       draggable: true,
       tabIndex: 0,
       role: "button",
-      "aria-label": `${t.title || "untitled"} — ${t.id} — ${t.status} ${alert.tip}`,
+      "aria-label": `${t.title || "untitled"} — ${t.id} — ${t.status}`,
       onDragStart: handleDragStart,
       onClick: handleClick,
       onKeyDown: handleKeyDown,
     },
       h(Card, null,
         h(CardContent, { className: "hermes-kanban-card-content" },
-          runLabel(t,false),
-          alert.tone?h('div',{className:'aura-alert-label',title:alert.tip,style:{fontSize:12,fontWeight:600,whiteSpace:'normal',overflowWrap:'anywhere',lineHeight:1.45,borderLeft:'3px solid '+hue,paddingLeft:6,marginBottom:5}},alert.text+(alert.time?' · '+alert.time:'')):null,
           h("div", { className: "hermes-kanban-card-row" },
             h("label", {
               className: "hermes-kanban-card-check-wrap",
@@ -3329,8 +3250,7 @@
               : null,
           ),
           h("div", { className: "hermes-kanban-card-title" },
-            (waitInfo?t.title.replace(/^\[Chờ thông tin\]\s*/i,''):t.title) || tx(i18n, "untitled", "(untitled)")),
-          t.auraDecision ? h('a',{href:'/approvals?id='+t.auraDecision.id,onClick:e=>e.stopPropagation(),onKeyDown:e=>e.stopPropagation(),style:{color:'#2563eb',fontSize:13,fontWeight:600}},({pending:'Chờ anh duyệt',approved:'Đã duyệt',rejected:'Đã từ chối',revision:'Yêu cầu sửa'})[t.auraDecision.status]||'Xem phiếu') : null,
+            t.title || tx(i18n, "untitled", "(untitled)")),
           h("div", { className: "hermes-kanban-card-row hermes-kanban-card-meta" },
             t.assignee
               ? h("span", { className: "hermes-kanban-assignee",
@@ -3349,7 +3269,7 @@
                             title: `${t.link_counts.parents} parent${t.link_counts.parents === 1 ? "" : "s"}, ${t.link_counts.children} child${t.link_counts.children === 1 ? "" : "ren"}. Children stay blocked until their parent is done.` },
                   "↔ ", t.link_counts.parents + t.link_counts.children)
               : null,
-            t.status==='scheduled'?null:h("span", { className: "hermes-kanban-ago",
+            h("span", { className: "hermes-kanban-ago",
                         title: t.created_at ? `Created ${t.created_at}` : "" },
               timeAgo ? timeAgo(t.created_at) : ""),
           ),
@@ -3600,48 +3520,6 @@
   // Task drawer
   // -------------------------------------------------------------------------
 
-  const HUMAN_AUTHORS=['admin','dashboard'];
-  const BRIEF_RE=/^\s*(?:\[KB#\d+\]\s*)?(?:\*\*)?\[Cho anh\](?:\*\*)?\s*/i;
-  function botName(a){return ({'default':'Điều phối','ke-toan':'Kế toán','sales-cskh':'Sales','marketing':'Marketing'})[a]||a||'Hệ thống';}
-  function stripBriefTag(s){return String(s||'').replace(BRIEF_RE,'');}
-  // visible = anh's comments + bot replies to them ([KB#id]); brief = newest
-  // "[Cho anh]" summary; hidden = everything else (bot-to-bot log).
-  function splitComments(list){
-    const humanIds=new Set(list.filter(c=>HUMAN_AUTHORS.includes(c.author)).map(c=>c.id));
-    let brief=null; const visible=[], hidden=[];
-    for(const c of list){
-      const body=c.body||'', m=/^\[KB#(\d+)\]/.exec(body);
-      if(BRIEF_RE.test(body) && !HUMAN_AUTHORS.includes(c.author)){ if(!brief||c.id>brief.id){ if(brief)hidden.push(brief); brief=c; } else hidden.push(c); continue; }
-      if(HUMAN_AUTHORS.includes(c.author) || (m && humanIds.has(+m[1]))) visible.push(c); else hidden.push(c);
-    }
-    hidden.sort((a,b)=>a.id-b.id);
-    return {brief,visible,hidden};
-  }
-  if (typeof window !== 'undefined') window.__auraSplitComments = splitComments;
-
-  function inboxStates(d,board){
-    if(!d || (board && board!=='default')) return [];
-    const bots=['default','marketing','sales-cskh','ke-toan'];
-    const replies=new Map(), reads=new Map();
-    for(const r of d.comments||[]){
-      const m=/^\[KB#(\d+)\] /.exec(r.body||'');
-      if(m && bots.includes(r.author) && +m[1]<r.id) replies.set(+m[1],r);
-    }
-    for(const e of d.events||[]) if(e.kind==='inbox_read' && e.payload && bots.includes(e.payload.bot)) reads.set(e.payload.comment_id,e);
-    return (d.comments||[]).filter(c=>c.id>4 && ['admin','dashboard'].includes(c.author)).map(c=>{
-      const r=replies.get(c.id), e=reads.get(c.id), slow=e && Date.now()/1000-e.created_at>900;
-      return {id:c.id,to:r?r.id:c.id,done:!!r,stamp:(r||e||c).created_at,bot:r?r.author:e?e.payload.bot:'',
-        label:r?'Đã phản hồi':slow?'Đã đọc · Chờ phản hồi':e?'Đang xử lý':'Đã tiếp nhận',
-        color:r?'#166534':e?'#92400e':'#1d4ed8',bg:r?'#dcfce7':e?'#fef3c7':'#dbeafe'};
-    });
-  }
-  function receipt(x,summary){
-    if(!x)return null;
-    const stamp=new Date(x.stamp*1000).toLocaleTimeString('vi-VN',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Ho_Chi_Minh'});
-    return h('button',{type:'button','data-receipt':x.id,style:{display:'inline-flex',alignItems:'center',flexWrap:'wrap',maxWidth:'100%',lineHeight:'20px',fontSize:'13px',fontWeight:600,color:x.color,background:x.bg,border:'none',borderRadius:'8px',padding:'4px 10px',margin:'4px 0',cursor:'pointer'},
-      title:x.done?'Xem phản hồi của bot':'Xem bình luận',onClick:()=>{const el=document.getElementById('kb-comment-'+x.to);if(el){const fold=el.closest&&el.closest('details');if(fold)fold.open=true;el.scrollIntoView({block:'center'});el.animate?.([{backgroundColor:x.bg},{backgroundColor:'transparent'}],1600);}}},
-      (summary?'#'+x.id+' · ':'')+x.label+(x.bot?' · '+({'default':'Điều phối','ke-toan':'Kế toán','sales-cskh':'Sales','marketing':'Marketing'}[x.bot]||x.bot):'')+' · '+stamp+(x.done?'  ↗':''));
-  }
   function TaskDrawer(props) {
     const { t } = useI18n();
     const [data, setData] = useState(null);
@@ -3689,21 +3567,6 @@
       return function () { window.removeEventListener("keydown", onKey); };
     }, [props.onClose, editing]);
 
-    const states=inboxStates(data,boardSlug);
-    const pendingReply=states.some(x=>!x.done);
-    useEffect(function(){
-      if(!pendingReply)return;
-      let stopped=false,busy=false;
-      async function refresh(){
-        if(stopped||busy||document.hidden)return;
-        busy=true;
-        try{const d=await SDK.fetchJSON(withBoard(`${API}/tasks/${encodeURIComponent(props.taskId)}`,boardSlug));
-          if(!stopped)setData(prev=>!prev||prev.task.id!==d.task.id||prev.comments.length>d.comments.length||prev.events.length>d.events.length?prev:{...prev,comments:d.comments,events:d.events});
-        }catch{}finally{busy=false;}
-      }
-      const timer=setInterval(refresh,5000);document.addEventListener('visibilitychange',refresh);
-      return ()=>{stopped=true;clearInterval(timer);document.removeEventListener('visibilitychange',refresh);};
-    },[props.taskId,boardSlug,pendingReply]);
     const handleComment = function () {
       const body = newComment.trim();
       if (!body) return;
@@ -3735,7 +3598,7 @@
           fd.append("file", f, f.name);
           // SDK.authedFetch handles auth in BOTH modes (loopback token header /
           // gated cookie) and applies the dashboard base-path prefix. The old
-          // hand-rolled Authorization:Bearer *** credentials:'same-origin' sent
+          // hand-rolled Authorization:Bearer + credentials:'same-origin' sent
           // an empty token and 401'd in gated mode.
           return SDK.authedFetch(url, { method: "POST", body: fd })
             .then(function (resp) {
@@ -3980,14 +3843,14 @@
                     requestDialog: props.requestDialog,
         }) : null,
         data ? h("div", { className: "hermes-kanban-drawer-comment-foot" },
-          h('div',{'role':'status','aria-live':'polite'},receipt(states[states.length-1],true)),
           h("div", {
             className: "hermes-kanban-comment-hint text-xs text-muted-foreground",
             title: tx(t, "commentHintTitle",
               "Comments are the channel for talking to a task's worker. They land on the thread immediately — no need to block the task first. A running worker picks the thread up on its next kanban_show() or respawn; blocking is only for when you want the worker to STOP and wait for your input."),
           },
             "ⓘ ",
-            'Trạng thái tự cập nhật. Bấm Đã phản hồi để xem câu trả lời.',
+            tx(t, "commentHint",
+              "Comments reach the worker on its next run or kanban_show() — no need to block the task first."),
           ),
           h("div", { className: "hermes-kanban-drawer-comment-row" },
             h(Input, {
@@ -3998,13 +3861,13 @@
                   e.preventDefault(); handleComment();
                 }
               },
-              placeholder: 'Nhập bình luận…',
+              placeholder: tx(t, "addComment", "Add a comment… (Enter to submit)"),
               className: "h-8 text-sm flex-1",
             }),
             h(Button, {
               onClick: handleComment,
               size: "sm",
-            }, 'Gửi'),
+            }, tx(t, "comment", "Comment")),
           ),
         ) : null,
       ),
@@ -4034,7 +3897,7 @@
     function downloadAttachment(a) {
       // SDK.authedFetch handles auth in BOTH modes (loopback token header /
       // gated cookie) and applies the dashboard base-path prefix. The old
-      // hand-rolled Authorization:Bearer *** credentials:'same-origin' sent an
+      // hand-rolled Authorization:Bearer + credentials:'same-origin' sent an
       // empty token and 401'd in gated mode.
       const url = withBoard(`${API}/attachments/${a.id}`, props.boardSlug);
       setDlErr(null);
@@ -4133,8 +3996,6 @@
     const { t: i18n } = useI18n();
     const t = props.data.task;
     const comments = props.data.comments || [];
-    const commentSplit = splitComments(comments);
-    const stateMap=new Map(inboxStates(props.data,props.boardSlug).map(x=>[x.id,x]));
     const events = props.data.events || [];
     const attachments = props.data.attachments || [];
     const links = props.data.links || { parents: [], children: [] };
@@ -4157,13 +4018,6 @@
               onClick: function () { props.setEditing(true); },
             }, t.title || tx(i18n, "untitled", "(untitled)")),
       ),
-      commentSplit.brief
-        ? h("div", { 'data-founder-brief': '1', id: "kb-comment-"+commentSplit.brief.id,
-            style: {borderLeft:'3px solid #2563EB',background:'#EFF6FF',borderRadius:'8px',padding:'10px 12px',margin:'4px 0 12px'} },
-            h("div", { style:{fontSize:'13px',fontWeight:600,color:'#1E40AF',marginBottom:'4px'} },
-              'Tóm tắt cho anh · ' + botName(commentSplit.brief.author) + (timeAgo ? ' · ' + timeAgo(commentSplit.brief.created_at) : '')),
-            h(MarkdownBlock, { source: stripBriefTag(commentSplit.brief.body), enabled: props.renderMarkdown }))
-        : null,
       h("div", { className: "hermes-kanban-drawer-meta" },
         h(MetaRow, { label: tx(i18n, "status", "Status"), value: t.status }),
         h(AssigneeEditor, { task: t, onPatch: props.onPatch }),
@@ -4204,11 +4058,7 @@
         homeBusy: props.homeBusy || {},
         onToggle: props.onToggleHomeSub,
       }),
-      runLabel(t,true),
-      window.AuraPost && (props.boardSlug||'default')==='default' && (t.body||'').includes('\n---AURA-POST---\n')
-        ? h('section',{style:{minWidth:0,width:'100%'}},...t.body.split('\n---AURA-POST---\n').map((part,i)=>i&&part.startsWith('Fanpage | ')?h(window.AuraPost,{key:t.id+i+part,body:part}):h(MarkdownBlock,{key:i,source:part,enabled:props.renderMarkdown})))
-        : window.AuraPost && (props.boardSlug||'default')==='default' && (t.body||'').startsWith('Fanpage | ')
-        ? h(window.AuraPost, {key:t.id+t.body, body:t.body}) : h(BodyEditor, {
+      h(BodyEditor, {
         task: t,
         renderMarkdown: props.renderMarkdown,
         onPatch: props.onPatch,
@@ -4287,39 +4137,26 @@
         i18n: i18n,
         requestDialog: props.requestDialog,
       }),
-      (function () {
-        // Founder view: anh's comments, bot replies to them and the latest
-        // "[Cho anh]" brief stay open; bot-to-bot traffic folds into one
-        // <details> the reader can pull open when needed.
-        var split = commentSplit;
-        function renderComment(c) {
-          return h("div", { key: c.id, id:"kb-comment-"+c.id, className: "hermes-kanban-comment" },
-            h("div", { className: "hermes-kanban-comment-head" },
-              h("span", { className: "hermes-kanban-comment-author" }, HUMAN_AUTHORS.includes(c.author) ? 'Anh' : botName(c.author)),
-              h("span", { className: "hermes-kanban-comment-ago" },
-                timeAgo ? timeAgo(c.created_at) : ""),
-            ),
-            h(MarkdownBlock, { source: c.body, enabled: props.renderMarkdown }),
-            receipt(stateMap.get(c.id),false),
-          );
-        }
-        return h("div", { className: "hermes-kanban-section" },
-          h("div", { className: "hermes-kanban-section-head" }, 'Trao đổi'),
-          split.visible.length === 0 && !split.hidden.length
-            ? h("div", { className: "text-xs text-muted-foreground" }, split.brief ? "Tóm tắt ở đầu thẻ" : "Chưa có bình luận")
-            : null,
-          split.visible.map(function (c) { return renderComment(c); }),
-          split.hidden.length
-            ? h('details', { 'data-bot-log': '1', style:{marginTop:'8px'} },
-                h('summary', { style:{cursor:'pointer',fontSize:'13px',color:'#475569',padding:'6px 0'} },
-                  'Trao đổi giữa các bot (' + split.hidden.length + ') — bấm để xem'),
-                split.hidden.map(function (c) { return renderComment(c); }))
-            : null,
-        );
-      })(),
-      h('details', { className: "hermes-kanban-section", 'data-events-log': '1' },
-        h('summary', { className: "hermes-kanban-section-head", style:{cursor:'pointer'} },
-          `Nhật ký hệ thống (${events.length}) — bấm để xem`),
+      h("div", { className: "hermes-kanban-section" },
+        h("div", { className: "hermes-kanban-section-head" },
+          `${tx(i18n, "comments", "Comments")} (${comments.length})`),
+        comments.length === 0
+          ? h("div", { className: "text-xs text-muted-foreground" },
+              tx(i18n, "noComments", "— no comments —"))
+          : comments.map(function (c) {
+              return h("div", { key: c.id, className: "hermes-kanban-comment" },
+                h("div", { className: "hermes-kanban-comment-head" },
+                  h("span", { className: "hermes-kanban-comment-author" }, c.author || "anon"),
+                  h("span", { className: "hermes-kanban-comment-ago" },
+                    timeAgo ? timeAgo(c.created_at) : ""),
+                ),
+                h(MarkdownBlock, { source: c.body, enabled: props.renderMarkdown }),
+              );
+            }),
+      ),
+      h("div", { className: "hermes-kanban-section" },
+        h("div", { className: "hermes-kanban-section-head" },
+          `${tx(i18n, "events", "Events")} (${events.length})`),
         events.slice().reverse().slice(0, 20).map(function (e) {
           const isDiag = isDiagnosticEvent(e.kind);
           const phantoms = isDiag ? phantomIdsFromEvent(e) : [];

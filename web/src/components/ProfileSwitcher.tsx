@@ -1,9 +1,11 @@
+import { useMemo } from "react";
 import { Users } from "lucide-react";
 import {
   Select,
   SelectOption,
 } from "@nous-research/ui/ui/components/select";
 import { useProfileScope } from "@/contexts/useProfileScope";
+import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 
 /**
@@ -15,13 +17,22 @@ import { cn } from "@/lib/utils";
  */
 export function ProfileSwitcher({ collapsed }: ProfileSwitcherProps) {
   const { profile, currentProfile, profiles, setProfile } = useProfileScope();
-  const currentDashboardLabel = `Bot hiện tại: ${currentProfile || "default"}`;
+  const { t } = useI18n();
+
+  const currentDashboardLabel = useMemo(
+    () =>
+      (t.app.currentProfileOption ?? "this dashboard ({name})").replace(
+        "{name}",
+        currentProfile || "default",
+      ),
+    [currentProfile, t.app.currentProfileOption],
+  );
 
   if (profiles.length < 2) return null;
 
   const managed = profile || currentProfile || "default";
   const isOther = !!profile && profile !== currentProfile;
-  const managingLabel = "Chọn bot / hồ sơ quản lý";
+  const managingLabel = t.app.managingProfile ?? "Managing profile";
 
   return (
     <div
@@ -34,7 +45,7 @@ export function ProfileSwitcher({ collapsed }: ProfileSwitcherProps) {
       <Users
         className={cn(
           "h-3.5 w-3.5 shrink-0",
-          isOther ? "text-amber-700" : "text-text-tertiary",
+          isOther ? "text-amber-300" : "text-text-tertiary",
         )}
       />
 
@@ -47,7 +58,7 @@ export function ProfileSwitcher({ collapsed }: ProfileSwitcherProps) {
           "[&_[role=listbox]>div]:font-sans [&_[role=listbox]>div]:text-xs",
           "[&_[role=listbox]>div]:normal-case [&_[role=listbox]>div]:tracking-normal",
           isOther &&
-            "[&_button]:border-amber-500/50 [&_button]:text-amber-700",
+            "[&_button]:border-amber-500/50 [&_button]:text-amber-300",
         )}
         id="hermes-profile-switcher"
         onValueChange={setProfile}

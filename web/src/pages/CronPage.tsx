@@ -50,7 +50,6 @@ import { Card, CardContent } from "@nous-research/ui/ui/components/card";
 import { Input } from "@nous-research/ui/ui/components/input";
 import { Label } from "@nous-research/ui/ui/components/label";
 import { useI18n } from "@/i18n";
-import { CreateDialogFooter } from "@/components/CreateDialogFooter";
 import { en } from "@/i18n/en";
 import { usePageHeader } from "@/contexts/usePageHeader";
 import { PluginSlot } from "@/plugins";
@@ -164,12 +163,6 @@ function emptyCronJobForm(): CronJobEditorState {
 function editorFormFromJob(job: CronJob): CronJobEditorState {
   const form = cronJobFormFromJob(job);
   return { ...form, scheduleState: parseScheduleString(form.schedule) };
-}
-
-/** The create dialog's draft is complete: a schedule plus a script (no-agent) or agent content. */
-function cronDraftCanCreate(form: CronJobEditorState) {
-  const draft = buildCronJobPayloadFromEditor(form);
-  return Boolean(draft.schedule && (draft.no_agent ? draft.script : cronJobHasExecutionContent(draft)));
 }
 
 function buildCronJobPayloadFromEditor(form: CronJobEditorState) {
@@ -1009,12 +1002,17 @@ export default function CronPage() {
                 }}
               />
 
-              <CreateDialogFooter
-                canCreate={cronDraftCanCreate(createForm)}
-                creating={creating}
-                onCancel={closeCreateModal}
-                onCreate={handleCreate}
-              />
+              <div className="flex justify-end">
+                <Button
+                  className="uppercase"
+                  size="sm"
+                  onClick={handleCreate}
+                  disabled={creating}
+                  prefix={creating ? <Spinner /> : undefined}
+                >
+                  {creating ? t.common.creating : t.common.create}
+                </Button>
+              </div>
             </div>
           </div>
         </div>

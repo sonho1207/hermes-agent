@@ -22,10 +22,6 @@ import {
 } from "react-router";
 import {
   Activity,
-  Bell,
-  ChevronDown,
-  Inbox,
-  LayoutDashboard,
   BarChart3,
   BookOpen,
   Clock,
@@ -65,10 +61,6 @@ import { SelectionSwitcher } from "@nous-research/ui/ui/components/selection-swi
 import { Spinner } from "@nous-research/ui/ui/components/spinner";
 import { Typography } from "@nous-research/ui/ui/components/typography/index";
 import { ConfirmDialog } from "@nous-research/ui/ui/components/confirm-dialog";
-import Connections from "./Connections";
-import AuraInbox, { ApprovalBadge } from "./AuraInbox";
-import AuraHome from "./AuraHome";
-import { groupNavigation } from "./lib/aura-navigation";
 import { cn } from "@/lib/utils";
 import { SidebarFooter } from "@/components/SidebarFooter";
 import { CockpitSidebarSlot } from "@/components/CockpitSidebarSlot";
@@ -106,6 +98,7 @@ const ChatPage = lazy(() => import("@/pages/ChatPage"));
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 import { useI18n } from "@/i18n";
+import type { Translations } from "@/i18n/types";
 import { PluginPage, PluginSlot, usePlugins } from "@/plugins";
 import type { PluginManifest } from "@/plugins";
 import { useTheme } from "@/themes";
@@ -130,6 +123,10 @@ function RouteFallback({ label = "Loading…" }: { label?: string }) {
   );
 }
 
+function RootRedirect() {
+  return <Navigate to="/sessions" replace />;
+}
+
 function UnknownRouteFallback({ pluginsLoading }: { pluginsLoading: boolean }) {
   if (pluginsLoading) {
     // Render nothing during the plugin-load window — a spinner here would just flash.
@@ -140,6 +137,7 @@ function UnknownRouteFallback({ pluginsLoading }: { pluginsLoading: boolean }) {
 
 const CHAT_NAV_ITEM: NavItem = {
   path: "/chat",
+  labelKey: "chat",
   label: "Chat",
   icon: Terminal,
 };
@@ -156,11 +154,7 @@ const CHAT_NAV_ITEM: NavItem = {
  * keep working.
  */
 const BUILTIN_ROUTES_CORE: Record<string, ComponentType> = {
-  "/": AuraHome,
-  "/marketing": () => <Navigate to={{pathname:"/connections",search:window.location.search}} replace />,
-  "/connections": Connections,
-  "/approvals": AuraInbox,
-  "/overview": SessionsPage,
+  "/": RootRedirect,
   "/sessions": SessionsPage,
   "/files": FilesPage,
   "/analytics": AnalyticsPage,
@@ -190,27 +184,43 @@ function ChatRouteSink() {
 }
 
 const BUILTIN_NAV_REST: NavItem[] = [
-  { path: "/", label: "Tổng quan", icon: LayoutDashboard },
-  { path: "/connections", label: "Kết nối", icon: Plug },
-  { path: "/approvals", label: "Cần anh xử lý", icon: Inbox },
-  { path: "/overview", label: "Tổng quan phiên", icon: Activity },
-  { path: "/sessions", label: "Phiên làm việc", icon: MessageSquare },
-  { path: "/files", label: "Tệp", icon: FolderOpen },
-  { path: "/analytics", label: "Phân tích", icon: BarChart3 },
-  { path: "/models", label: "Mô hình", icon: Cpu },
-  { path: "/logs", label: "Nhật ký", icon: FileText },
-  { path: "/cron", label: "Lịch tự động", icon: Clock },
-  { path: "/skills", label: "Kỹ năng", icon: Package },
-  { path: "/plugins", label: "Tiện ích", icon: Puzzle },
+  {
+    path: "/sessions",
+    labelKey: "sessions",
+    label: "Sessions",
+    icon: MessageSquare,
+  },
+  { path: "/files", label: "Files", icon: FolderOpen },
+  {
+    path: "/analytics",
+    labelKey: "analytics",
+    label: "Analytics",
+    icon: BarChart3,
+  },
+  {
+    path: "/models",
+    labelKey: "models",
+    label: "Models",
+    icon: Cpu,
+  },
+  { path: "/logs", labelKey: "logs", label: "Logs", icon: FileText },
+  { path: "/cron", labelKey: "cron", label: "Cron", icon: Clock },
+  { path: "/skills", labelKey: "skills", label: "Skills", icon: Package },
+  { path: "/plugins", labelKey: "plugins", label: "Plugins", icon: Puzzle },
   { path: "/mcp", label: "MCP", icon: Plug },
-  { path: "/channels", label: "Kênh kết nối", icon: Radio },
+  { path: "/channels", label: "Channels", icon: Radio },
   { path: "/webhooks", label: "Webhooks", icon: Webhook },
-  { path: "/pairing", label: "Ghép nối", icon: ShieldCheck },
-  { path: "/profiles", label: "Hồ sơ bot", icon: Users },
-  { path: "/config", label: "Thiết lập", icon: Settings },
-  { path: "/env", label: "Khóa API", icon: KeyRound },
-  { path: "/system", label: "Trạng thái", icon: Wrench },
-  { path: "/docs", label: "Tài liệu", icon: BookOpen },
+  { path: "/pairing", label: "Pairing", icon: ShieldCheck },
+  { path: "/profiles", labelKey: "profiles", label: "Profiles", icon: Users },
+  { path: "/config", labelKey: "config", label: "Config", icon: Settings },
+  { path: "/env", labelKey: "keys", label: "Keys", icon: KeyRound },
+  { path: "/system", label: "System", icon: Wrench },
+  {
+    path: "/docs",
+    labelKey: "documentation",
+    label: "Documentation",
+    icon: BookOpen,
+  },
 ];
 
 const ICON_MAP: Record<string, ComponentType<{ className?: string }>> = {
@@ -276,6 +286,22 @@ function buildNavItems(
   }
 
   return items;
+}
+
+/** Split merged nav into built-in sidebar entries vs plugin tabs, preserving plugin order hints. */
+function partitionSidebarNav(
+  builtIn: NavItem[],
+  manifests: PluginManifest[],
+): { coreItems: NavItem[]; pluginItems: NavItem[] } {
+  const merged = buildNavItems(builtIn, manifests);
+  const builtinPaths = new Set(builtIn.map((i) => i.path));
+  const coreItems: NavItem[] = [];
+  const pluginItems: NavItem[] = [];
+  for (const item of merged) {
+    if (builtinPaths.has(item.path)) coreItems.push(item);
+    else pluginItems.push(item);
+  }
+  return { coreItems, pluginItems };
 }
 
 function buildRoutes(
@@ -370,7 +396,6 @@ export default function App() {
   }, []);
   const isMobile = useBelowBreakpoint(1024);
   const isDesktopCollapsed = collapsed && !isMobile;
-  const bellLayout: BellLayout = { collapsed, isMobile };
   const tooltipWarmRef = useRef(0);
   const sidebarStatus = useSidebarStatus();
   const isDocsRoute = pathname === "/docs" || pathname === "/docs/";
@@ -442,7 +467,7 @@ export default function App() {
   }, [embeddedChat, showTokenAnalytics]);
 
   const sidebarNav = useMemo(
-    () => groupNavigation(buildNavItems(builtinNav, manifests)),
+    () => partitionSidebarNav(builtinNav, manifests),
     [builtinNav, manifests],
   );
   const routes = useMemo(
@@ -526,9 +551,8 @@ export default function App() {
         </Button>
 
         <Typography className="font-bold text-[0.95rem] leading-[0.95] tracking-[0.05em] text-midground">
-          AURASOFT OS
+          {t.app.brand}
         </Typography>
-        <ApprovalBell layout={bellLayout} slot="mobileHeader" />
       </header>
 
       {mobileOpen && (
@@ -588,12 +612,13 @@ export default function App() {
               >
                 <PluginSlot name="header-left" />
 
-                <span className="os-brand whitespace-nowrap text-sm font-bold">
-                  AURASOFT OS
-                </span>
+                <Typography className="font-bold text-[1.125rem] leading-[0.95] tracking-[0.0525rem] text-midground uppercase">
+                  Hermes
+                  <br />
+                  Agent
+                </Typography>
               </div>
 
-              <ApprovalBell layout={bellLayout} slot="sidebarHeader" />
               <Button
                 ghost
                 size="icon"
@@ -621,27 +646,39 @@ export default function App() {
               </Button>
             </div>
 
-            <ApprovalBell layout={bellLayout} slot="collapsedRail" />
             <ProfileSwitcher collapsed={isDesktopCollapsed} />
 
             <nav
               className="min-h-0 w-full flex-1 overflow-y-auto overflow-x-hidden border-t border-current/10 py-2"
               aria-label={t.app.navigation}
             >
-              <SidebarLinks
-                groups={sidebarNav}
+              <ul className="flex flex-col">
+                {sidebarNav.coreItems.map((item) => (
+                  <SidebarNavLink
+                    closeMobile={closeMobile}
+                    collapsed={isDesktopCollapsed}
+                    item={item}
+                    key={item.path}
+                    t={t}
+                    tooltipWarmRef={tooltipWarmRef}
+                  />
+                ))}
+              </ul>
+
+              <SidebarPluginNav
                 closeMobile={closeMobile}
                 collapsed={isDesktopCollapsed}
+                items={sidebarNav.pluginItems}
+                t={t}
                 tooltipWarmRef={tooltipWarmRef}
               />
             </nav>
 
             <CockpitSidebarSlot layoutVariant={layoutVariant} />
 
-            <SystemPageSidebarActions
+            <SidebarSystemActions
               collapsed={isDesktopCollapsed}
               onNavigate={closeMobile}
-              pathname={pathname}
               status={sidebarStatus}
               tooltipWarmRef={tooltipWarmRef}
             />
@@ -790,11 +827,15 @@ function SidebarNavLink({
   collapsed,
   item,
   tooltipWarmRef,
+  t,
 }: SidebarNavLinkProps) {
-  const { path, label: navLabel, icon: Icon } = item;
+  const { path, label, labelKey, icon: Icon } = item;
   const [hovered, setHovered] = useState(false);
   const [tooltipAnchor, setTooltipAnchor] = useState<HTMLElement | null>(null);
 
+  const navLabel = labelKey
+    ? ((t.app.nav as Record<string, string>)[labelKey] ?? label)
+    : label;
   const showTooltip = (event: MouseEvent<HTMLElement> | FocusEvent<HTMLElement>) => {
     setHovered(true);
     setTooltipAnchor(event.currentTarget);
@@ -818,21 +859,46 @@ function SidebarNavLink({
         onBlur={collapsed ? hideTooltip : undefined}
         className={({ isActive }) =>
           cn(
-            "relative mx-2 flex min-h-10 items-center gap-3 rounded-lg text-sm font-medium transition-colors",
-            collapsed ? "justify-center" : "px-3 py-2.5",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+            "group/nav relative flex items-center gap-3",
+            "px-5 py-2.5",
+            "font-sans text-display uppercase text-sm tracking-[0.12em]",
+            "whitespace-nowrap transition-colors cursor-pointer",
+            "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-midground",
             isActive
-              ? "bg-[var(--color-primary,var(--midground))] text-[color:var(--color-primary-foreground,var(--background-base))]"
-              : "text-midground hover:bg-midground/5",
+              ? "text-midground"
+              : "text-text-secondary hover:text-midground",
           )
         }
         style={{
           clipPath: "var(--component-tab-clip-path)",
         }}
       >
-        <Icon className="size-4 shrink-0" />
-        {!collapsed && <span className="truncate">{navLabel}</span>}
-        {path === "/approvals" && !collapsed && <span className="ml-auto"><ApprovalBadge /></span>}
+        {({ isActive }) => (
+          <>
+            <Icon className="h-3.5 w-3.5 shrink-0" />
+
+            <span
+              className={cn(
+                "truncate transition-opacity duration-300",
+                collapsed ? "lg:opacity-0" : "lg:opacity-100",
+              )}
+            >
+              {navLabel}
+            </span>
+
+            <span
+              aria-hidden
+              className="absolute inset-y-0.5 left-1.5 right-1.5 bg-midground opacity-0 pointer-events-none transition-opacity duration-200 group-hover/nav:opacity-5"
+            />
+
+            {isActive && (
+              <span
+                aria-hidden
+                className="absolute left-0 top-0 bottom-0 w-px bg-midground"
+              />
+            )}
+          </>
+        )}
       </NavLink>
 
       {collapsed && hovered && tooltipAnchor && (
@@ -842,72 +908,36 @@ function SidebarNavLink({
   );
 }
 
-type BellSlot = "mobileHeader" | "sidebarHeader" | "collapsedRail";
+function SidebarPluginNav({
+  items,
+  ...linkProps
+}: Omit<SidebarNavLinkProps, "item"> & { items: NavItem[] }) {
+  if (items.length === 0) return null;
 
-interface BellLayout {
-  collapsed: boolean;
-  isMobile: boolean;
-}
-
-// One bell per layout: the mobile top bar, the expanded sidebar header, or the collapsed rail.
-const BELL_SHOWN: Record<BellSlot, (layout: BellLayout) => boolean> = {
-  mobileHeader: ({ isMobile }) => isMobile,
-  sidebarHeader: ({ collapsed, isMobile }) => !isMobile && !collapsed,
-  collapsedRail: ({ collapsed, isMobile }) => collapsed && !isMobile,
-};
-
-function ApprovalBell({ layout, slot }: { layout: BellLayout; slot: BellSlot }) {
-  if (!BELL_SHOWN[slot](layout)) return null;
   return (
-    <NavLink
-      to="/approvals"
-      aria-label="Thông báo cần anh xử lý"
-      className="relative mx-auto flex size-9 shrink-0 items-center justify-center rounded-full hover:bg-midground/5 max-lg:mr-0"
+    <div
+      aria-labelledby="hermes-sidebar-plugin-nav-heading"
+      className="flex flex-col border-t border-current/10 pb-2"
+      role="group"
     >
-      <Bell className="size-5" />
-      <span className="absolute -right-1 -top-1"><ApprovalBadge /></span>
-    </NavLink>
-  );
-}
+      <span
+        className={cn(
+          "px-5 pt-2.5 pb-1",
+          "font-sans text-display text-xs tracking-[0.12em] text-text-tertiary",
+          linkProps.collapsed && "lg:hidden",
+        )}
+        id="hermes-sidebar-plugin-nav-heading"
+      >
+        {linkProps.t.app.pluginNavSection}
+      </span>
 
-function SidebarLinks({
-  groups, ...props
-}: Omit<SidebarNavLinkProps, "item"> & {
-  groups: ReturnType<typeof groupNavigation<NavItem>>;
-}) {
-  const { pathname } = useLocation();
-  const links = (items: NavItem[]) => (
-    <ul className="flex flex-col gap-1">
-      {items.map(item => <SidebarNavLink {...props} item={item} key={item.path} />)}
-    </ul>
+      <ul className="flex flex-col">
+        {items.map((item) => (
+          <SidebarNavLink {...linkProps} item={item} key={item.path} />
+        ))}
+      </ul>
+    </div>
   );
-  return (
-    <>
-      {links(groups.main)}
-      {([ ["Hệ thống", groups.system], ["Cấu hình", groups.config] ] as const).map(([label, items]) => {
-        const active = items.some(item => pathname === item.path || pathname.startsWith(`${item.path}/`));
-        return props.collapsed ? (
-          <div key={label} className="mt-2 border-t border-current/10 pt-2">{links(items)}</div>
-        ) : (
-          <details key={label} open={active} className="group mt-2 border-t border-current/10">
-            <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
-              {label}
-              <ChevronDown className="size-4 transition-transform group-open:rotate-180" />
-            </summary>
-            {links(items)}
-          </details>
-        );
-      })}
-    </>
-  );
-}
-
-/** Gateway restart/update actions belong to the System page; elsewhere the sidebar stays navigation. */
-function SystemPageSidebarActions({
-  pathname,
-  ...props
-}: SidebarSystemActionsProps & { pathname: string }) {
-  return pathname === "/system" ? <SidebarSystemActions {...props} /> : null;
 }
 
 function SidebarSystemActions({
@@ -1330,6 +1360,7 @@ interface GatewayDotProps {
 interface NavItem {
   icon: ComponentType<{ className?: string }>;
   label: string;
+  labelKey?: string;
   path: string;
 }
 
@@ -1344,6 +1375,7 @@ interface SidebarNavLinkProps {
   closeMobile: () => void;
   collapsed: boolean;
   item: NavItem;
+  t: Translations;
   tooltipWarmRef: TooltipWarmRef;
 }
 

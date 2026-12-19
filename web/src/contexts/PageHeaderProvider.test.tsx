@@ -93,9 +93,7 @@ describe("page header ownership", () => {
 
   it("replaces all slots on navigation and clears them for an empty route", async () => {
     await renderAt("/channels");
-    expect(header().closest("[data-os-admin]")?.getAttribute("data-os-admin")).toBe("channels");
     await click("Other");
-    expect(header().closest("[data-os-admin]")).toBeNull();
     expect(header().textContent).toContain("Other page");
     expect(header().textContent).toContain("Other detail");
     expect(header().textContent).toContain("Other action");

@@ -45,7 +45,6 @@ import {
 } from "@nous-research/ui/ui/components/select";
 import { Checkbox } from "@nous-research/ui/ui/components/checkbox";
 import { useI18n } from "@/i18n";
-import { CreateDialogFooter } from "@/components/CreateDialogFooter";
 import { usePageHeader } from "@/contexts/usePageHeader";
 import { cn, themedBody } from "@/lib/utils";
 import { errorMessage } from "@/lib/api-error";
@@ -987,12 +986,16 @@ export default function ProfilesPage() {
                 </div>
               </fieldset>
 
-              <CreateDialogFooter
-                canCreate={PROFILE_ID_ARG_RE.test(newName.trim())}
-                creating={creating}
-                onCancel={closeCreateModal}
-                onCreate={handleCreate}
-              />
+              <div className="flex justify-end">
+                <Button
+                  className="uppercase"
+                  size="sm"
+                  onClick={handleCreate}
+                  disabled={creating}
+                >
+                  {creating ? t.common.creating : t.common.create}
+                </Button>
+              </div>
             </div>
           </div>
         </div>
