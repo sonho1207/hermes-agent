@@ -232,7 +232,9 @@ describe('task attachment compatibility', () => {
         upload: { filename: file.name, contentType: file.type, bytes }
       })
     )
-    expect(await screen.findByText(file.name)).toBeTruthy()
+    // Listed for download in the sidebar AND opened in place under "Xem nội dung".
+    expect(await screen.findByRole('button', { name: new RegExp(file.name) })).toBeTruthy()
+    expect((await screen.findAllByText(file.name)).length).toBe(2)
     expect(screen.queryByText(en.noAttachments)).toBeNull()
   })
 })

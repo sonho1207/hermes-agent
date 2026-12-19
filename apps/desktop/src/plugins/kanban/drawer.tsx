@@ -58,6 +58,7 @@ import {
   useKanbanScope
 } from './api'
 import { ALERT_HUE, auraAlert, decisionLabel, fanpageParts, hasPhase, isWaitingInfo, phaseStart } from './aura-status'
+import { AttachmentPreviews } from './attachment-preview'
 import { AlertLine, DecisionText, FanpagePostPreview, ScheduleLine, useDecisionLinks, useNowSeconds } from './aura-ui'
 import { type InboxReceipt, inboxReceipts, isHumanAuthor, splitComments, stripBriefTag } from './comment-split'
 import { ModelOverrideField, overridePatch } from './model-override'
@@ -1258,6 +1259,11 @@ export function TaskDrawer({
                     body={task.body}
                     onSave={body => void mutate(() => patchTask(task.id, { body }))()}
                   />
+
+                  {/* AuraSoft: content (post images, email HTML, captions) readable in place. */}
+                  {Array.isArray(detail.attachments) && detail.attachments.length > 0 && (
+                    <AttachmentPreviews attachments={detail.attachments} board={slug} />
+                  )}
 
                   {task.result && (
                     <Section label={k.result}>

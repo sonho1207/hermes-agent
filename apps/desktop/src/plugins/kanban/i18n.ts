@@ -69,6 +69,17 @@ export type AuraMessages = {
   }
   wait: { underMinute: string; minutes: string; hours: string; since: string }
   history: { more: string; loading: string }
+  preview: {
+    title: string
+    show: string
+    hide: string
+    loading: string
+    failed: string
+    desktop: string
+    mobile: string
+    enlarge: string
+    close: string
+  }
   decision: { title: string; pending: string; approved: string; rejected: string; revision: string; via: string }
   post: {
     checking: string
@@ -87,6 +98,17 @@ export const AURA_VI: AuraMessages = {
   scheduledHint: 'Giờ Việt Nam · Lịch sắp chạy gần nhất trước',
   waitingInfo: { label: 'Chờ thông tin', hint: 'Bổ sung dữ liệu trong bình luận hoặc gửi mã thẻ qua Telegram.' },
   history: { more: 'Xem thêm · còn {n} thẻ cũ hơn', loading: 'Đang tải thêm…' },
+  preview: {
+    title: 'Xem nội dung',
+    show: 'Xem',
+    hide: 'Ẩn',
+    loading: 'Đang mở…',
+    failed: 'Không mở được tệp này trong thẻ; tải về ở mục Tệp đính kèm.',
+    desktop: 'Máy tính',
+    mobile: 'Điện thoại',
+    enlarge: 'Phóng to',
+    close: 'Đóng'
+  },
   alert: {
     failed: 'Cập nhật không thành công · mở thẻ để kiểm tra',
     review: 'Chờ duyệt',
