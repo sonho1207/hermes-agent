@@ -606,6 +606,11 @@ class _LocalOriginCORSMiddleware(CORSMiddleware):
 # *outermost* middleware (Starlette's onion: last-added runs first).
 # Without this, an OPTIONS preflight from a cross-origin SPA hits the auth
 # middlewares before CORS can answer, producing 401 instead of 204 + headers.
+# Gzip text payloads (Webapp bundles, Kanban JSON) just inside CORS; binary, range and SSE
+# responses pass through untouched (see web_server_compression).
+from hermes_cli.web_server_compression import CompressibleGZipMiddleware as _CompressibleGZip
+
+app.add_middleware(_CompressibleGZip)
 app.add_middleware(_LocalOriginCORSMiddleware, allow_methods=["*"], allow_headers=["*"])
 
 
