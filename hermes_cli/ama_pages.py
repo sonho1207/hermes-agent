@@ -67,7 +67,7 @@ def mark_used(h):
 def mail_status():
     try:
         from hermes_cli import ama_mail
-        return ama_mail.status()
+        return dict(ama_mail.status(),test=ama_mail.test_info())
     except Exception:return None
 
 def manage(req):
@@ -76,7 +76,7 @@ def manage(req):
     if a=='mailtrap':
         # Kết nối → Mailtrap rides the existing sealed /studio/facebook route (op check/add, app 'mailtrap').
         from hermes_cli import ama_mail
-        ensure(op in ('check','add') and not page)
+        ensure(op in ('check','add') and (not page or (op=='check' and page=='test')))
         return dict(mailtrap=ama_mail.manage(req,mark_used))
     if op=='list':
         out=_manage(req);out['mailtrap']=mail_status();return out
