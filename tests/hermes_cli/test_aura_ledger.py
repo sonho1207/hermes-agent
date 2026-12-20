@@ -187,3 +187,52 @@ def test_plugin_worker(ledger):
         await asyncio.wait_for(worker, timeout=5)
 
     asyncio.run(run())
+
+
+def test_withdraw(ledger):
+    key = ledger.create_request("Title", "A", "sales")["id"]
+    row = ledger.withdraw(key, "Luồng bị dừng")
+    assert row["status"] == "withdrawn" and row["channel"] == "system"
+    assert row["decision_note"] == "Luồng bị dừng" and row["decided_at"] >= row["created"]
+    for action in ("approved", "rejected", "revision"):
+        with pytest.raises(ValueError):
+            ledger.decide(key, action, "", "web")
+    with pytest.raises(ValueError):
+        ledger.withdraw(key, "again")
+    assert ledger.get_request(key) == row
+    decided = ledger.create_request("Title", "B", "sales")["id"]
+    ledger.decide(decided, "approved", "", "web")
+    with pytest.raises(ValueError):
+        ledger.withdraw(decided, "late")
+    assert ledger.get_request(decided)["status"] == "approved"
+    for bad in (("missing", ""), (None, ""), (key, None)):
+        with pytest.raises(ValueError):
+            ledger.withdraw(*bad)
+    with pytest.raises(ValueError):
+        ledger.decide(ledger.create_request("Title", "C", "sales")["id"], "approved", "", "system")
+
+
+def test_telegram_withdrawn_edits_card(ledger):
+    from hermes_cli import aura_telegram as bridge
+
+    async def exercise():
+        route = _route()
+        bot = NS(id=901, send_message=AsyncMock(return_value=NS(message_id=73)), edit_message_text=AsyncMock())
+        key = ledger.create_request("Title", "A", "sales")["id"]
+        await bridge.deliver_one(bot, route)
+        assert bot.send_message.await_args.kwargs["reply_markup"] is not None
+        ledger.withdraw(key, "Luồng bị xóa")
+        assert await bridge.deliver_one(bot, route)
+        bot.edit_message_text.assert_awaited_once()
+        edit = bot.edit_message_text.await_args.kwargs
+        assert edit["message_id"] == 73 and edit["chat_id"] == FOUNDER and edit["reply_markup"] is None
+        assert "Đã rút" in edit["text"] and "Luồng bị xóa" in edit["text"]
+        with ledger._db() as db:
+            assert db.execute("SELECT notified FROM requests WHERE id=?", (key,)).fetchone()[0] == "withdrawn"
+        assert not await bridge.deliver_one(bot, route)
+        # Withdrawn before it was ever sent: nothing goes to Telegram.
+        ledger.withdraw(ledger.create_request("Title", "B", "sales")["id"], "")
+        assert not await bridge.deliver_one(bot, route)
+        bot.send_message.assert_awaited_once()
+
+    asyncio.run(exercise())

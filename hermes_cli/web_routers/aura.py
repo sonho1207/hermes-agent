@@ -1,10 +1,16 @@
 """Single-owner business inbox. No agent/control-plane authorization here."""
 
-from typing import Literal
+from typing import Annotated, Any, Literal
+import json
+import os
 import sqlite3
+import subprocess
 from contextlib import closing
+from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from fastapi import Path as PathParam
+from pydantic import BaseModel, Field, ValidationError
+from starlette.concurrency import run_in_threadpool
 from hermes_constants import get_default_hermes_root
 
 
@@ -134,3 +140,202 @@ def page_status():return studio_api.facebook()
 def page_manage(b:studio_api.PageCommand):
     if b.op=='profile':raise HTTPException(410,'Hướng dẫn thuộc KB')
     return studio_api.page_call(b.model_dump())
+
+
+# ---------------------------------------------------------------- Luồng việc (workflows)
+# Thin proxy: each route runs the private workflows CLI with one JSON object on stdin and
+# returns the JSON object it prints. All business rules live in the CLI, not here.
+
+WF_ID = r"^wf_[0-9a-f]{12}$"  # store._id('wf')
+WF_TIMEOUT = 60
+WF_UPLOAD_MAX = 14 * 1024 * 1024  # base64 of the CLI's 10 MB file limit + JSON envelope
+
+
+def workflows_cli() -> Path:
+    env = os.environ.get("AURA_WORKFLOWS_CLI", "").strip()
+    return Path(env) if env else Path.home() / "workspace" / "kanban-ops" / "workflows" / "cli.py"
+
+
+def workflows_python() -> str:
+    env = os.environ.get("AURA_WORKFLOWS_PYTHON", "").strip()
+    if env:
+        return env
+    venv = get_default_hermes_root() / "hermes-agent" / "venv"
+    win = venv / "Scripts" / "python.exe"
+    return str(win if os.name == "nt" or win.is_file() else venv / "bin" / "python")
+
+
+def wf_call(op: str, **params) -> dict:
+    cli = workflows_cli()
+    payload = json.dumps({"op": op, **{k: v for k, v in params.items() if v is not None}}, ensure_ascii=False)
+    # The gateway's PYTHONPATH/PYTHONHOME belong to its own interpreter; the CLI runs on the venv.
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
+    env["PYTHONUTF8"] = "1"
+    try:
+        proc = subprocess.run(
+            [workflows_python(), "-X", "utf8", str(cli)], input=payload, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", cwd=str(cli.parent), timeout=WF_TIMEOUT, env=env, check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "Luồng việc: quá thời gian xử lý") from None
+    except OSError:
+        raise HTTPException(503, "Không chạy được công cụ Luồng việc") from None
+    lines = (proc.stdout or "").strip().splitlines()
+    try:
+        out = json.loads(lines[-1]) if lines else None
+    except ValueError:
+        out = None
+    if not isinstance(out, dict):
+        out = {"error": f"Luồng việc lỗi (mã {proc.returncode})"} if proc.returncode else None
+        if out is None:
+            raise HTTPException(502, "Luồng việc trả kết quả không hợp lệ")
+    if proc.returncode != 0 or "error" in out:
+        raise HTTPException(400, str(out.get("error") or f"Luồng việc lỗi (mã {proc.returncode})"))
+    return out
+
+
+def wf_write(request: Request):
+    # Same CSRF guard as the decision route: same-origin fetch with an explicit header.
+    if (
+        request.headers.get("origin") != f"{request.url.scheme}://{request.url.netloc}"
+        or request.headers.get("x-aura-workflow") != "1"
+    ):
+        raise HTTPException(403, "Origin")
+
+
+WfId = Annotated[str, PathParam(pattern=WF_ID)]
+_write = [Depends(wf_write)]
+
+
+class WorkflowSave(BaseModel):
+    id: str | None = Field(default=None, pattern=WF_ID)
+    name: str | None = Field(default=None, max_length=200)
+    campaign: str | None = Field(default=None, max_length=200)
+    graph: dict[str, Any] | None = None
+    template_id: str | None = Field(default=None, max_length=64)
+
+
+class TemplateSave(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    graph: dict[str, Any]
+
+
+class WorkflowControl(BaseModel):
+    action: Literal["pause", "resume", "stop_node", "mark_done", "reschedule", "rerun_step"]
+    run_id: str | None = Field(default=None, max_length=64)
+    node_id: str | None = Field(default=None, max_length=64)
+    at: str | float | None = None
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class WorkflowNote(BaseModel):
+    node_id: str | None = Field(default=None, max_length=64)
+    text: str = Field(min_length=1, max_length=5000)
+
+
+class WorkflowFile(BaseModel):
+    node_id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=255)
+    data_b64: str
+    source_note: str | None = Field(default=None, max_length=500)
+
+
+class WorkflowDelete(BaseModel):
+    mode: Literal["trash", "purge"] = "trash"
+
+
+@router.get("/workflows")
+def workflows_list(include_trashed: bool = False):
+    return wf_call("list", include_trashed=include_trashed or None)
+
+
+@router.get("/workflows/tools")
+def workflows_tools():
+    return wf_call("tools")
+
+
+@router.get("/workflows/templates")
+def workflows_templates():
+    return wf_call("templates_list")
+
+
+@router.post("/workflows/templates", dependencies=_write)
+def workflows_template_save(b: TemplateSave):
+    return wf_call("templates_save", name=b.name, graph=b.graph)
+
+
+@router.post("/workflows", dependencies=_write)
+def workflows_save(b: WorkflowSave):
+    return wf_call("save", **b.model_dump())
+
+
+@router.get("/workflows/{wf_id}")
+def workflows_get(wf_id: WfId):
+    return wf_call("get", id=wf_id)
+
+
+@router.post("/workflows/{wf_id}/start", dependencies=_write)
+def workflows_start(wf_id: WfId):
+    return wf_call("start", id=wf_id)
+
+
+@router.post("/workflows/{wf_id}/control", dependencies=_write)
+def workflows_control(b: WorkflowControl, wf_id: WfId):
+    # The CLI acts on the latest run of the workflow and names the step "node".
+    return wf_call("control", id=wf_id, action=b.action, run_id=b.run_id, node=b.node_id, at=b.at, reason=b.reason)
+
+
+@router.post("/workflows/{wf_id}/notes", dependencies=_write)
+def workflows_note_add(b: WorkflowNote, wf_id: WfId):
+    return wf_call("notes_add", id=wf_id, node=b.node_id, text=b.text)
+
+
+@router.get("/workflows/{wf_id}/notes")
+def workflows_notes(wf_id: WfId, node_id: str | None = None):
+    return wf_call("notes_list", id=wf_id, node=node_id)
+
+
+@router.post("/workflows/{wf_id}/files", dependencies=_write)
+async def workflows_file_put(request: Request, wf_id: WfId):
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        declared = 0
+    if declared > WF_UPLOAD_MAX:
+        raise HTTPException(413, "Tệp quá lớn")
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > WF_UPLOAD_MAX:
+            raise HTTPException(413, "Tệp quá lớn")
+    try:
+        b = WorkflowFile.model_validate_json(bytes(body))
+    except ValidationError as exc:
+        from fastapi.exceptions import RequestValidationError
+
+        raise RequestValidationError(exc.errors(include_url=False, include_input=False)) from None
+    return await run_in_threadpool(
+        wf_call, "files_put", wf_id=wf_id, node_id=b.node_id, name=b.name, data_b64=b.data_b64,
+        source_note=b.source_note,
+    )
+
+
+@router.get("/workflows/{wf_id}/files")
+def workflows_files(wf_id: WfId):
+    return wf_call("files_list", wf_id=wf_id)
+
+
+@router.get("/workflows/{wf_id}/delete-preview")
+def workflows_delete_preview(wf_id: WfId):
+    return wf_call("delete_preview", id=wf_id)
+
+
+@router.post("/workflows/{wf_id}/delete", dependencies=_write)
+def workflows_delete(b: WorkflowDelete, wf_id: WfId):
+    return wf_call("delete", id=wf_id, mode=b.mode)
+
+
+@router.post("/workflows/{wf_id}/restore", dependencies=_write)
+def workflows_restore(wf_id: WfId):
+    return wf_call("restore", id=wf_id)

@@ -18,7 +18,7 @@ from hermes_cli import aura_ledger as ledger
 
 _ACTIONS = {"approved": "Duyệt", "rejected": "Từ chối", "revision": "Yêu cầu sửa"}
 _STATUS = {"approved": "Đã duyệt", "rejected": "Đã từ chối", "revision": "Cần sửa",
-           "superseded": "Đã thay thế", "pending": "Chờ duyệt"}
+           "superseded": "Đã thay thế", "withdrawn": "Đã rút", "pending": "Chờ duyệt"}
 _tasks = set()
 log = logging.getLogger(__name__)
 

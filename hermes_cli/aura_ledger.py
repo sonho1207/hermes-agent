@@ -119,6 +119,22 @@ def decide(id, action, note, channel):
         return _row(db, id)
 
 
+def withdraw(id, note):
+    """System retraction of a still-pending request (e.g. its workflow was stopped or deleted).
+
+    Not a Founder decision: only 'pending' rows move to 'withdrawn', audited as channel 'system'.
+    """
+    if not isinstance(id, str) or not isinstance(note, str):
+        raise ValueError("Yêu cầu rút không hợp lệ")
+    with _db(write=True) as db:
+        row = _row(db, id)
+        if not row or row["status"] != "pending":
+            raise ValueError("Yêu cầu không còn chờ duyệt")
+        db.execute("UPDATE requests SET status='withdrawn',decision_note=?,channel='system',decided_at=? "
+                   "WHERE id=? AND status='pending'", (note, time.time(), id))
+        return _row(db, id)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Trình Founder duyệt nội bộ")
     for field in ("title", "body", "profile"):
