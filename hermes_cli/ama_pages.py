@@ -58,9 +58,32 @@ def selected(ids):
             ensure(i in byid);r=byid[i];ensure(r['ok'] and (not r['expires'] or r['expires']>time.time()));out.append({k:r[k] for k in ('id','name','app','profile')})
         return out
 
+def mark_used(h):
+    with closing(db()) as c,c:
+        c.execute('BEGIN IMMEDIATE')
+        if c.execute('select 1 from used where hash=?',(h,)).fetchone():return False
+        c.execute('insert into used values(?)',(h,));return True
+
+def mail_status():
+    try:
+        from hermes_cli import ama_mail
+        return ama_mail.status()
+    except Exception:return None
+
 def manage(req):
     op=req.get('op','list');a=req.get('app');page=req.get('page')
     if op=='selected':return selected(req['ids'])
+    if a=='mailtrap':
+        # Kết nối → Mailtrap rides the existing sealed /studio/facebook route (op check/add, app 'mailtrap').
+        from hermes_cli import ama_mail
+        ensure(op in ('check','add') and not page)
+        return dict(mailtrap=ama_mail.manage(req,mark_used))
+    if op=='list':
+        out=_manage(req);out['mailtrap']=mail_status();return out
+    return _manage(req)
+
+def _manage(req):
+    op=req.get('op','list');a=req.get('app');page=req.get('page')
     with closing(db()) as c,c:
         if op!='list':c.execute('BEGIN IMMEDIATE')
         if op=='add':
