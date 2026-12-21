@@ -236,3 +236,30 @@ def test_telegram_withdrawn_edits_card(ledger):
         bot.send_message.assert_awaited_once()
 
     asyncio.run(exercise())
+
+
+def test_workflow_engine_requests_on_telegram(ledger):
+    """'[wf:…]' requests belong to the Luồng việc engine (kanban-ops followup skips them), but the
+    ledger/Telegram outbox treats them like any request: a pending weekly approval reaches the Founder
+    with the three buttons; the engine's own start request, created and approved at once, sends nothing."""
+    from hermes_cli import aura_telegram as bridge
+
+    async def exercise():
+        route = _route()
+        bot = NS(id=901, send_message=AsyncMock(return_value=NS(message_id=81)), edit_message_text=AsyncMock())
+        start = ledger.create_request("[wf:run_9b86012622a8:start] Chạy luồng: Email 2 lần", "A", "default")
+        ledger.decide(start["id"], "approved", "Anh bấm Chạy trên trang Luồng việc", "web")
+        assert not await bridge.deliver_one(bot, route)
+        bot.send_message.assert_not_awaited()
+        week = ledger.create_request("[wf:run_9b86012622a8:gui_1:w1] Duyệt tuần 1: Gửi email", "B", "default")
+        assert await bridge.deliver_one(bot, route)
+        sent = bot.send_message.await_args.kwargs
+        assert sent["chat_id"] == FOUNDER and "[wf:run_9b86012622a8:gui_1:w1]" in sent["text"]
+        buttons = sent["reply_markup"].inline_keyboard[0]
+        assert [b.callback_data for b in buttons] == [f"aura:{week['id']}:{a}" for a in ("approved", "rejected", "revision")]
+        ledger.decide(week["id"], "approved", "", "telegram")
+        assert await bridge.deliver_one(bot, route)
+        assert bot.edit_message_text.await_args.kwargs["reply_markup"] is None
+        bot.send_message.assert_awaited_once()
+
+    asyncio.run(exercise())
