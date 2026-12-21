@@ -1,6 +1,7 @@
 """Single-owner business inbox. No agent/control-plane authorization here."""
 
 from typing import Annotated, Any, Literal
+import base64
 import json
 import os
 import sqlite3
@@ -324,6 +325,52 @@ async def workflows_file_put(request: Request, wf_id: WfId):
 @router.get("/workflows/{wf_id}/files")
 def workflows_files(wf_id: WfId):
     return wf_call("files_list", wf_id=wf_id)
+
+
+FILE_ID = r"^file_[0-9a-f]{12}$"  # store._id('file')
+WF_MEDIA_MAX = 10 * 1024 * 1024
+# Only raster images the page previews; each must start with its own signature so a stored
+# HTML/SVG/script can never be served under an image type.
+WF_MEDIA_TYPES = {
+    "image/png": lambda b: b.startswith(b"\x89PNG\r\n\x1a\n"),
+    "image/jpeg": lambda b: b.startswith(b"\xff\xd8\xff"),
+    "image/webp": lambda b: len(b) >= 12 and b[:4] == b"RIFF" and b[8:12] == b"WEBP",
+}
+FileId = Annotated[str, PathParam(pattern=FILE_ID)]
+
+
+@router.get("/workflows/{wf_id}/media/{file_id}")
+def workflows_media(wf_id: WfId, file_id: FileId):
+    try:
+        out = wf_call("media_get", wf_id=wf_id, file_id=file_id)
+    except HTTPException as exc:
+        if exc.status_code in (503, 504):  # tool not runnable / timed out: not "missing"
+            raise
+        raise HTTPException(404, "Không tìm thấy ảnh này") from None
+    kind = str(out.get("content_type") or "").split(";")[0].strip().lower()
+    data = out.get("data_b64")
+    if kind not in WF_MEDIA_TYPES or not isinstance(data, str):
+        raise HTTPException(404, "Tệp này không phải ảnh xem được (chỉ PNG, JPEG, WebP)")
+    if len(data) > (WF_MEDIA_MAX + 2) // 3 * 4:
+        raise HTTPException(404, "Ảnh quá lớn (tối đa 10 MB)")
+    try:
+        blob = base64.b64decode(data, validate=True)
+    except (ValueError, TypeError):
+        raise HTTPException(404, "Ảnh bị hỏng, không đọc được") from None
+    if len(blob) > WF_MEDIA_MAX:
+        raise HTTPException(404, "Ảnh quá lớn (tối đa 10 MB)")
+    if not WF_MEDIA_TYPES[kind](blob):
+        raise HTTPException(404, "Nội dung tệp không khớp định dạng ảnh")
+    return Response(
+        blob,
+        media_type=kind,
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": "inline",
+            "Cross-Origin-Resource-Policy": "same-origin",
+        },
+    )
 
 
 @router.get("/workflows/{wf_id}/delete-preview")

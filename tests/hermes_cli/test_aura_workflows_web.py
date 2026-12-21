@@ -189,6 +189,127 @@ def test_workflow_cli_defaults():
                 os.environ[k] = v
 
 
+FILE = "file_0123456789ab"
+MEDIA = f"/api/aura/workflows/{WF}/media/{FILE}"
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + bytes(range(64))
+JPEG = b"\xff\xd8\xff\xe0" + bytes(range(64))
+WEBP = b"RIFF\x24\x00\x00\x00WEBPVP8 " + bytes(range(64))
+
+
+@contextmanager
+def _media(tmp_path, reply):
+    """Founder client whose wf_call is replaced: records calls, returns/raises ``reply``."""
+    from hermes_cli.web_routers import aura
+
+    calls = []
+
+    def fake_wf_call(op, **params):
+        calls.append({"op": op, **params})
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    Path(tmp_path).mkdir(parents=True, exist_ok=True)
+    saved = aura.wf_call
+    aura.wf_call = fake_wf_call
+    try:
+        with _client(tmp_path) as (client, session, _cli):
+            yield client, session, calls
+    finally:
+        aura.wf_call = saved
+
+
+def _b64(blob):
+    import base64
+
+    return base64.b64encode(blob).decode("ascii")
+
+
+def test_workflow_media_serves_only_verified_images(tmp_path):
+    for kind, blob in (("image/png", PNG), ("image/jpeg", JPEG), ("image/webp", WEBP)):
+        with _media(tmp_path / kind.split("/")[1], {"content_type": kind, "data_b64": _b64(blob)}) as (c, _, calls):
+            r = c.get(MEDIA)
+            assert r.status_code == 200, (kind, r.status_code, r.text)
+            assert r.content == blob
+            assert r.headers["content-type"] == kind
+            assert r.headers["cache-control"] == "no-store"
+            assert r.headers["x-content-type-options"] == "nosniff"
+            assert r.headers["content-disposition"] == "inline"
+            assert calls == [{"op": "media_get", "wf_id": WF, "file_id": FILE}]
+
+
+def test_workflow_media_refuses_non_images_and_errors(tmp_path):
+    from fastapi import HTTPException
+
+    from hermes_cli.web_routers import aura
+
+    cases = [
+        ({"content_type": "text/html", "data_b64": _b64(b"<script>alert(1)</script>")}, "không phải ảnh"),
+        ({"content_type": "image/svg+xml", "data_b64": _b64(b"<svg onload=alert(1)>")}, "không phải ảnh"),
+        ({"content_type": "image/gif", "data_b64": _b64(b"GIF89a....")}, "không phải ảnh"),
+        ({"content_type": "application/pdf", "data_b64": _b64(b"%PDF-1.7")}, "không phải ảnh"),
+        ({"data_b64": _b64(PNG)}, "không phải ảnh"),
+        ({"content_type": "image/png"}, "không phải ảnh"),
+        ({"content_type": "image/png", "data_b64": _b64(b"<html>not a png</html>")}, "không khớp"),
+        ({"content_type": "image/jpeg", "data_b64": _b64(PNG)}, "không khớp"),
+        ({"content_type": "image/png", "data_b64": "@@not base64@@"}, "hỏng"),
+        (HTTPException(400, "Không có tệp file_0123456789ab"), "Không tìm thấy"),
+        (HTTPException(502, "Luồng việc trả kết quả không hợp lệ"), "Không tìm thấy"),
+    ]
+    for i, (reply, detail) in enumerate(cases):
+        with _media(tmp_path / str(i), reply) as (c, _, calls):
+            r = c.get(MEDIA)
+            assert r.status_code == 404, (reply, r.status_code, r.text)
+            assert detail in r.json()["detail"], (reply, r.text)
+            assert r.headers["content-type"].startswith("application/json")
+            assert len(calls) == 1
+    saved = aura.WF_MEDIA_MAX
+    aura.WF_MEDIA_MAX = 32
+    try:
+        with _media(tmp_path / "big", {"content_type": "image/png", "data_b64": _b64(PNG)}) as (c, _, _calls):
+            r = c.get(MEDIA)
+            assert r.status_code == 404 and "quá lớn" in r.json()["detail"], r.text
+    finally:
+        aura.WF_MEDIA_MAX = saved
+    assert aura.WF_MEDIA_MAX == 10 * 1024 * 1024
+    with _media(tmp_path / "slow", HTTPException(504, "Luồng việc: quá thời gian xử lý")) as (c, _, _calls):
+        assert c.get(MEDIA).status_code == 504
+
+
+def test_workflow_media_rejects_bad_ids(tmp_path):
+    with _media(tmp_path, {"content_type": "image/png", "data_b64": _b64(PNG)}) as (c, _, calls):
+        base = "/api/aura/workflows"
+        for wf in ("wf_XYZ", "..%2Fetc", "wf_0123456789abc", "t_0123456789ab"):
+            assert c.get(f"{base}/{wf}/media/{FILE}").status_code in (404, 422), wf
+        for fid in ("file_XYZ", "file_0123456789abc", "file_0123456789AB", "f_0123456789ab", "..%2F..%2Fx",
+                    "file_0123456789ab.png", "wf_0123456789ab"):
+            assert c.get(f"{base}/{WF}/media/{fid}").status_code in (404, 422), fid
+        assert c.get(f"{base}/{WF}/media/").status_code in (404, 422)
+        assert calls == []
+
+
+def test_workflow_media_requires_login_and_founder(tmp_path):
+    from fastapi import FastAPI
+
+    from hermes_cli.dashboard_auth.middleware import gated_auth_middleware
+    from hermes_cli.web_routers import aura
+
+    with _media(tmp_path, {"content_type": "image/png", "data_b64": _b64(PNG)}) as (c, session, calls):
+        app = FastAPI()
+        app.state.auth_required = True
+        app.include_router(aura.router)
+        app.middleware("http")(gated_auth_middleware)  # the dashboard's real cookie gate
+        r = TestClient(app).get(MEDIA)
+        assert r.status_code == 401, (r.status_code, r.text)
+        assert r.json()["error"] == "unauthenticated" and PNG not in r.content
+        session.user_id = "other"  # logged in, but not the bound Founder
+        r = c.get(MEDIA)
+        assert r.status_code == 403 and PNG not in r.content
+        session.user_id = "founder"
+        assert c.get(MEDIA).status_code == 200
+        assert len(calls) == 1
+
+
 def test_workflow_static_routes_precede_wf_id():
     from hermes_cli.web_routers import aura
 
