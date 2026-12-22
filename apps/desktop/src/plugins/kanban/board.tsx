@@ -98,6 +98,7 @@ import { AlertLine, DecisionText, ScheduleLine, useAuraAlert, useDecisionLinks, 
 import { BoardSwitcher } from './board-switcher'
 import { TaskDrawer } from './drawer'
 import { EMPTY_OVERRIDE, ModelOverrideField, overrideCreateFields, type TaskModelOverride } from './model-override'
+import { $openTaskRequest, boardSwitchFor } from './open-task'
 import { OrchestrationPanel } from './orchestration'
 import { AURA_VI } from './i18n'
 import { columnMeta, type KanbanBoard, type KanbanTask, type TaskEstimate } from './types'
@@ -1238,6 +1239,26 @@ export function KanbanBoardPage() {
     setAddStatus(requestedLane)
     $newTaskLane.set(null)
   }, [requestedLane])
+
+  // Same pattern for "open this task" deep links (./open-task): the drawer
+  // fetches by id, so this reaches cards the board is not rendering (Done past
+  // the first page, archived, collapsed or filtered lanes).
+  const requestedTask = useValue($openTaskRequest)
+
+  useEffect(() => {
+    if (requestedTask === null) {
+      return
+    }
+
+    const target = boardSwitchFor(requestedTask, $boardSlug.get())
+
+    if (target !== null) {
+      $boardSlug.set(target)
+    }
+
+    setOpenId(requestedTask.id)
+    $openTaskRequest.set(null)
+  }, [requestedTask])
 
   const toggleSelect = (id: string) => {
     setSelected(prev => {

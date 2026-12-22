@@ -992,6 +992,15 @@ function FeedTabs({
   )
 }
 
+/** Drawer error copy: the backend's `task <id> not found` 404 in Vietnamese. */
+export function taskErrorText(
+  k: { aura: { openTask: { notFound: (id: string) => string } } },
+  id: string,
+  raw: string
+): string {
+  return raw === `task ${id} not found` ? k.aura.openTask.notFound(id) : raw
+}
+
 export function TaskDrawer({
   columns,
   id,
@@ -1105,7 +1114,9 @@ export function TaskDrawer({
     return null
   }
 
-  const errorMessage = error ? errText(error) : null
+  // A deep link (./open-task) can name a card the board never listed; a 404
+  // reads as the founder's Vietnamese "not found", other errors stay verbatim.
+  const errorMessage = error ? taskErrorText(k, id, errText(error)) : null
 
   // Linked tasks resolved to titles by the backend (`link_tasks`); absent on
   // older backends, where the chips fall back to short ids.

@@ -69,6 +69,7 @@ export type AuraMessages = {
   }
   wait: { underMinute: string; minutes: string; hours: string; since: string }
   history: { more: string; loading: string }
+  openTask: { notFound: (id: string) => string }
   preview: {
     title: string
     show: string
@@ -98,6 +99,7 @@ export const AURA_VI: AuraMessages = {
   scheduledHint: 'Giờ Việt Nam · Lịch sắp chạy gần nhất trước',
   waitingInfo: { label: 'Chờ thông tin', hint: 'Bổ sung dữ liệu trong bình luận hoặc gửi mã thẻ qua Telegram.' },
   history: { more: 'Xem thêm · còn {n} thẻ cũ hơn', loading: 'Đang tải thêm…' },
+  openTask: { notFound: id => `Không tìm thấy thẻ ${id} trên bảng này. Thẻ có thể đã bị xoá hoặc thuộc bảng khác.` },
   preview: {
     title: 'Xem nội dung',
     show: 'Xem',
