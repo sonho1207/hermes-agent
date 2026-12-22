@@ -82,6 +82,26 @@ export type AuraMessages = {
     close: string
   }
   decision: { title: string; pending: string; approved: string; rejected: string; revision: string; via: string }
+  /** The "Duyệt" button on a card waiting for the founder (approve-button.ts). */
+  approve: {
+    button: string
+    sending: string
+    tip: string
+    confirmTitle: (title: string) => string
+    confirmPost: string
+    confirmCard: string
+    confirmPlan: string
+    confirmSeries: string
+    confirmRevise: string
+    cancel: string
+    confirm: string
+    sent: string
+    stale: string
+    done: string
+    failed: (err: string) => string
+    ambiguous: (n: number) => string
+    commentHint: string
+  }
   post: {
     checking: string
     failed: string
@@ -133,6 +153,25 @@ export const AURA_VI: AuraMessages = {
     rejected: 'Đã từ chối',
     revision: 'Yêu cầu sửa',
     via: 'Anh duyệt phiếu qua Telegram'
+  },
+  approve: {
+    button: 'Duyệt',
+    sending: 'Đang chờ xác nhận…',
+    tip: 'Duyệt phiếu đang chờ của thẻ này',
+    confirmTitle: title => `Duyệt ${title}?`,
+    confirmPost: 'Bài sẽ vào lịch đăng đúng giờ ghi trên thẻ.',
+    confirmCard: 'Thẻ chạy tiếp đúng phạm vi anh duyệt.',
+    confirmPlan: 'Kế hoạch được duyệt; luồng chạy tiếp sang bước viết từng bài.',
+    confirmSeries: 'Bài sẽ vào lịch đăng đúng giờ trong kế hoạch; luồng chạy tiếp.',
+    confirmRevise: 'Muốn sửa thì bấm Hủy và ghi ý cần sửa trong bình luận.',
+    cancel: 'Hủy',
+    confirm: 'Duyệt',
+    sent: 'Đã gửi duyệt, hệ thống xác nhận trong khoảng 1 phút.',
+    stale: 'Chưa thấy hệ thống xác nhận sau 5 phút. Anh tải lại thẻ, hoặc duyệt trên Telegram.',
+    done: 'Hệ thống đã ghi nhận nút Duyệt — xem phản hồi trong bình luận.',
+    failed: err => `Chưa gửi được nút Duyệt: ${err}`,
+    ambiguous: n => `Thẻ này gắn với ${n} phiếu đang chờ — anh duyệt đúng phiếu trên Telegram.`,
+    commentHint: 'Bình luận trên thẻ này = yêu cầu sửa. Muốn duyệt, bấm nút Duyệt.'
   },
   post: {
     checking: 'Đang kiểm tra ảnh…',

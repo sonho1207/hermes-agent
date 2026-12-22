@@ -130,6 +130,8 @@ export interface KanbanLinkTask {
  *  KanbanTask now that the board's liveness arc reads them. */
 export interface KanbanTaskFull extends KanbanTask {
   result?: null | string
+  /** asdict(Task): workflow cards carry "wf:run_…" (AuraSoft approve-button mapping). */
+  idempotency_key?: null | string
   created_by?: null | string
   /** Per-task worker overrides. Null/absent = the assigned profile's own
    *  model, provider, and reasoning effort decide. */

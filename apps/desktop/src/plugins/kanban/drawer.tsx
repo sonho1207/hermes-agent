@@ -36,7 +36,7 @@ import {
   useValue,
   writeClipboardText
 } from '@hermes/plugin-sdk'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 
 import {
   $boardSlug,
@@ -57,9 +57,29 @@ import {
   uploadAttachment,
   useKanbanScope
 } from './api'
-import { ALERT_HUE, auraAlert, decisionLabel, fanpageParts, hasPhase, isWaitingInfo, phaseStart } from './aura-status'
+import { APPROVE_MARKER, approveView } from './approve-button'
 import { AttachmentPreviews } from './attachment-preview'
-import { AlertLine, DecisionText, FanpagePostPreview, ScheduleLine, useDecisionLinks, useNowSeconds } from './aura-ui'
+import {
+  ALERT_HUE,
+  auraAlert,
+  decisionLabel,
+  fanpageParts,
+  hasPhase,
+  isAuraBoard,
+  isWaitingInfo,
+  phaseStart
+} from './aura-status'
+import {
+  AlertLine,
+  ApproveBar,
+  auraRequestsKey,
+  DecisionText,
+  FanpagePostPreview,
+  ScheduleLine,
+  useAuraRequests,
+  useDecisionLinks,
+  useNowSeconds
+} from './aura-ui'
 import { type InboxReceipt, inboxReceipts, isHumanAuthor, splitComments, stripBriefTag } from './comment-split'
 import { ModelOverrideField, overridePatch } from './model-override'
 import {
@@ -355,11 +375,13 @@ function AssigneeMenu({
 // heavier option: post the note AND reclaim so the task restarts from scratch
 // with the note in context (use when the current run has gone off the rails).
 function CommentComposer({
+  hint,
   onRequeue,
   onSubmit,
   pending,
   running
 }: {
+  hint?: null | string
   onRequeue?: (body: string) => void
   onSubmit: (body: string) => void
   pending: boolean
@@ -421,6 +443,15 @@ function CommentComposer({
           </Button>
         </Tip>
       </div>
+      {/* AuraSoft: on a card waiting for the founder a comment is a revision request; the Duyệt button approves. */}
+      {hint && (
+        <p
+          className="text-[0.75rem] leading-snug font-medium text-(--ui-text-secondary) [overflow-wrap:anywhere]"
+          data-aura-comment-hint="true"
+        >
+          {hint}
+        </p>
+      )}
       {running && onRequeue && (
         <div className="flex items-center justify-between gap-2">
           <span className="text-[0.625rem] leading-tight text-(--ui-text-quaternary)">{k.deliveredLive}</span>
@@ -858,6 +889,7 @@ function CommentThread({ board, detail }: { board: string; detail: KanbanTaskDet
  *  control hides itself when only comments exist — nothing to switch to. */
 function FeedTabs({
   board,
+  commentHint,
   commentPending,
   detail,
   log,
@@ -866,6 +898,7 @@ function FeedTabs({
   running
 }: {
   board: string
+  commentHint?: null | string
   commentPending: boolean
   detail: KanbanTaskDetail
   log: null | WorkerLog
@@ -903,7 +936,13 @@ function FeedTabs({
       {tab === 'comments' && (
         <>
           <CommentThread board={board} detail={detail} />
-          <CommentComposer onRequeue={onRequeue} onSubmit={onComment} pending={commentPending} running={running} />
+          <CommentComposer
+            hint={commentHint}
+            onRequeue={onRequeue}
+            onSubmit={onComment}
+            pending={commentPending}
+            running={running}
+          />
         </>
       )}
       {tab === 'activity' && (
@@ -1032,6 +1071,7 @@ export function TaskDrawer({
   // their local state); tickets come from the founder's approval ledger.
   const now = useNowSeconds()
   const decisions = useDecisionLinks(scope, slug)
+  const requests = useAuraRequests(scope, slug)
 
   const { data: log } = useQuery({
     enabled: query => !!id && routedToScope(query),
@@ -1077,6 +1117,12 @@ export function TaskDrawer({
       },
       (err: unknown) => host.notify({ kind: 'error', message: errText(err) })
     )
+
+  // AuraSoft Duyệt button: re-read the card and the ledger while an approval waits for its reply.
+  const pollApproval = useCallback(() => {
+    void qc.invalidateQueries({ queryKey: taskKey(scope, slug, id ?? '') })
+    void qc.invalidateQueries({ queryKey: auraRequestsKey(scope) })
+  }, [qc, scope, slug, id])
 
   const commentMut = useMutation({
     mutationFn: (body: string) => addComment(id!, body),
@@ -1125,6 +1171,7 @@ export function TaskDrawer({
   const since = task && detail && hasPhase(task.status) ? phaseStart(task, detail.events) : null
   const alert = task ? auraAlert(task, now, since) : null
   const waitingInfo = task ? isWaitingInfo(task) : false
+  const approve = isAuraBoard(slug) && detail ? approveView(task, detail.comments, requests, now) : null
 
   const move = (status: string) => {
     if (!task || status === task.status) {
@@ -1219,6 +1266,18 @@ export function TaskDrawer({
           {task && <ScheduleLine detail task={task} />}
           {alert && <AlertLine alert={alert} />}
           {task && <DecisionText label={decisionLabel(task, decisions, slug)} />}
+          {task && detail && isAuraBoard(slug) && (
+            <ApproveBar
+              comments={detail.comments}
+              onPoll={pollApproval}
+              onSend={async () => {
+                await addComment(task.id, APPROVE_MARKER)
+                invalidate()
+              }}
+              requests={requests}
+              task={task}
+            />
+          )}
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col" data-selectable-text="true">
@@ -1290,6 +1349,7 @@ export function TaskDrawer({
 
                   <FeedTabs
                     board={slug}
+                    commentHint={approve?.show ? k.aura.approve.commentHint : null}
                     commentPending={commentMut.isPending || requeueMut.isPending}
                     detail={detail}
                     log={log ?? null}

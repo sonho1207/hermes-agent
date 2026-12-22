@@ -13,9 +13,18 @@ import {
   readKanbanAttachmentBytes,
   useQuery
 } from '@hermes/plugin-sdk'
-import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import { fetchTask, routedToScope } from './api'
+import {
+  type ApprovalRequest,
+  approveView,
+  isPostBody,
+  isWaitingCard,
+  lastCommentId,
+  markerAfter,
+  PENDING_TTL
+} from './approve-button'
 import {
   ALERT_HUE,
   type AuraAlert,
@@ -31,8 +40,8 @@ import {
   runWhen,
   verifyPostImage
 } from './aura-status'
-import type { KanbanTask } from './types'
-import { useKanban } from './ui'
+import type { KanbanComment, KanbanTask, KanbanTaskFull } from './types'
+import { errText, useKanban } from './ui'
 
 // ── a shared minute clock ───────────────────────────────────────────────────
 // Labels recompute every minute while the tab is visible and at once when it
@@ -128,16 +137,223 @@ export function useAuraAlert(task: KanbanTask, since: null | number, failed: boo
 
 // ── approval tickets (decided on Telegram; status only) ─────────────────────
 
+// One ledger read (GET /api/aura/requests, founder session only) feeds both the
+// ticket status text and the Duyệt button; any failure reads as "no tickets".
+export const auraRequestsKey = (scope: string) => ['kanban', 'aura-requests', scope] as const
+
+const readRequests = () =>
+  readAuraRequests<ApprovalRequest[]>().then(
+    rows => (Array.isArray(rows) ? rows : []),
+    () => []
+  )
+
 export function useDecisionLinks(scope: string, board: string): Record<string, DecisionLink> {
   const { data } = useQuery({
     enabled: query => isAuraBoard(board) && routedToScope(query),
-    queryFn: () => readAuraRequests<DecisionRow[]>().then(decisionLinks, () => ({})),
-    queryKey: ['kanban', 'aura-decisions', scope],
+    queryFn: readRequests,
+    queryKey: auraRequestsKey(scope),
+    refetchInterval: 12_000,
+    retry: false,
+    select: rows => decisionLinks(rows as DecisionRow[])
+  })
+
+  return data ?? {}
+}
+
+/** The ledger rows themselves (title, body, status) for the Duyệt button mapping. */
+export function useAuraRequests(scope: string, board: string): ApprovalRequest[] {
+  const { data } = useQuery({
+    enabled: query => isAuraBoard(board) && routedToScope(query),
+    queryFn: readRequests,
+    queryKey: auraRequestsKey(scope),
     refetchInterval: 12_000,
     retry: false
   })
 
-  return data ?? {}
+  return data ?? []
+}
+
+// ── the Duyệt button (rules in approve-button.ts) ───────────────────────────
+
+const APPROVE_BLUE = '#175ce5'
+
+/**
+ * A prominent "Duyệt" on a card in Review with exactly one pending approval:
+ * confirm → one marker comment through the normal comment API → "Đã gửi duyệt"
+ * while the card is re-read every 5 s until the system's "[KB#id]" reply (or a
+ * status change) arrives. Disabled while a marker waits for its reply, so a
+ * second click (or reopening the card) never sends twice.
+ */
+export function ApproveBar({
+  comments,
+  onPoll,
+  onSend,
+  requests,
+  task
+}: {
+  comments: readonly KanbanComment[]
+  onPoll: () => void
+  onSend: () => Promise<unknown>
+  requests: readonly ApprovalRequest[]
+  task: KanbanTaskFull
+}) {
+  const k = useKanban()
+  const a = k.aura.approve
+  const now = useNowSeconds()
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [after, setAfter] = useState<null | number>(null)
+  const [sentAt, setSentAt] = useState(0)
+  const [failed, setFailed] = useState('')
+  const lock = useRef(false)
+  const view = approveView(task, comments, requests, now)
+  const ownSeen = after != null && markerAfter(comments, after)
+  const confirmed = after != null && ownSeen && (view.answeredId != null || !isWaitingCard(task))
+  // This tab's own click waits on the browser clock (server and browser clocks may differ).
+  const ownWaiting = after != null && Math.floor(Date.now() / 1000) - sentAt < PENDING_TTL
+  const waiting = !confirmed && (busy || ownWaiting || view.sentId != null)
+  const stale = !confirmed && !waiting && (view.stale || after != null)
+
+  // The drawer instance is reused across cards: forget the previous card's click.
+  useEffect(() => {
+    setAfter(null)
+    setFailed('')
+    setOpen(false)
+  }, [task.id])
+
+  useEffect(() => {
+    if (!waiting) {
+      return
+    }
+
+    const timer = setInterval(onPoll, 5_000)
+
+    return () => clearInterval(timer)
+  }, [waiting, onPoll])
+
+  // Once confirmed, re-read the ledger at once so the ticket status text follows without waiting 12 s.
+  useEffect(() => {
+    if (confirmed) {
+      onPoll()
+    }
+  }, [confirmed, onPoll])
+
+  if (!view.show && !view.ambiguous && !waiting && !confirmed) {
+    return null
+  }
+
+  const send = async () => {
+    if (lock.current) {
+      return
+    }
+
+    lock.current = true
+    setBusy(true)
+    setFailed('')
+    setAfter(lastCommentId(comments))
+    setSentAt(Math.floor(Date.now() / 1000))
+
+    try {
+      await onSend()
+      setOpen(false)
+      onPoll()
+    } catch (err) {
+      setAfter(null)
+      setFailed(a.failed(errText(err)))
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
+  const target = view.target
+  const what =
+    target?.kind === 'plan'
+      ? a.confirmPlan
+      : target?.kind === 'series'
+        ? a.confirmSeries
+        : isPostBody(task.body)
+          ? a.confirmPost
+          : a.confirmCard
+  const status = confirmed
+    ? { tone: '#15803d', text: a.done }
+    : waiting
+      ? { tone: APPROVE_BLUE, text: a.sent }
+      : failed
+        ? { tone: '#b91c1c', text: failed }
+        : stale
+          ? { tone: '#b45309', text: a.stale }
+          : view.ambiguous
+            ? { tone: '#475569', text: a.ambiguous(view.ambiguous) }
+            : null
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5" data-aura-approve="true">
+      {view.show && !confirmed && (
+        <button
+          aria-label={a.button}
+          className="inline-flex h-10 min-w-28 shrink-0 items-center justify-center gap-1.5 rounded-lg px-5 text-[0.875rem] font-semibold text-white transition-[filter] hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60 max-sm:h-11 max-sm:w-full"
+          data-aura-approve-button="true"
+          disabled={waiting}
+          onClick={() => setOpen(true)}
+          style={{ backgroundColor: APPROVE_BLUE, outlineColor: APPROVE_BLUE }}
+          title={a.tip}
+          type="button"
+        >
+          {waiting ? a.sending : a.button}
+        </button>
+      )}
+      {status && (
+        <span
+          className="min-w-0 text-[0.8125rem] font-medium leading-snug [overflow-wrap:anywhere]"
+          data-aura-approve-status={
+            confirmed ? 'done' : waiting ? 'sent' : failed ? 'failed' : stale ? 'stale' : 'ambiguous'
+          }
+          role="status"
+          style={{ color: status.tone }}
+        >
+          {status.text}
+        </span>
+      )}
+      <Dialog onOpenChange={next => !busy && setOpen(next)} open={open}>
+        <DialogContent
+          aria-describedby={undefined}
+          bodyClassName="flex flex-col gap-3 p-5"
+          className="w-[min(30rem,92vw)] max-w-none"
+          showCloseButton={false}
+        >
+          <DialogTitle className="leading-snug [overflow-wrap:anywhere]">
+            {a.confirmTitle(task.title || task.id)}
+          </DialogTitle>
+          <p className="text-[0.875rem] leading-relaxed text-(--ui-text-secondary)" data-aura-approve-what="true">
+            {what}
+          </p>
+          <p className="text-[0.8125rem] leading-relaxed text-(--ui-text-tertiary)">{a.confirmRevise}</p>
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <button
+              className="inline-flex h-10 items-center rounded-lg border px-4 text-[0.875rem] font-medium hover:bg-[#eff6ff] disabled:opacity-60 max-sm:h-11 max-sm:flex-1"
+              disabled={busy}
+              onClick={() => setOpen(false)}
+              style={{ backgroundColor: '#fff', borderColor: '#CBD5E1', color: '#334155' }}
+              type="button"
+            >
+              {a.cancel}
+            </button>
+            <button
+              className="inline-flex h-10 items-center justify-center rounded-lg px-5 text-[0.875rem] font-semibold text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60 max-sm:h-11 max-sm:flex-1"
+              data-aura-approve-confirm="true"
+              disabled={busy || waiting}
+              onClick={() => void send()}
+              style={{ backgroundColor: APPROVE_BLUE }}
+              type="button"
+            >
+              {busy ? a.sending : a.confirm}
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
 }
 
 // ── pieces ──────────────────────────────────────────────────────────────────
