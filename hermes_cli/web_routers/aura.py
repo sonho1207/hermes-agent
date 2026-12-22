@@ -166,15 +166,28 @@ def workflows_python() -> str:
     return str(win if os.name == "nt" or win.is_file() else venv / "bin" / "python")
 
 
-def wf_call(op: str, **params) -> dict:
-    cli = workflows_cli()
-    payload = json.dumps({"op": op, **{k: v for k, v in params.items() if v is not None}}, ensure_ascii=False)
-    # The gateway's PYTHONPATH/PYTHONHOME belong to its own interpreter; the CLI runs on the venv.
-    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
-    env["PYTHONUTF8"] = "1"
+# Ops that only read: if the persistent worker dies mid-request they are simply repeated one-shot.
+WF_READ_OPS = frozenset({
+    "list", "get", "tools", "templates_list", "notes_list", "files_list", "files_get", "media_get", "delete_preview",
+})
+
+
+def _wf_run(op: str, cli: Path, payload: str, env: dict) -> tuple[int, str]:
+    """(exit code, stdout) of one CLI call: persistent worker when available (aura_wf_worker), else one-shot."""
+    from hermes_cli import aura_wf_worker as worker
+
+    argv = [workflows_python(), "-X", "utf8", str(cli)]
+    try:
+        got = worker.POOL.call(argv, env, cli, payload, WF_TIMEOUT, read_only=op in WF_READ_OPS)
+    except worker.WorkerTimeout:
+        raise HTTPException(504, "Luồng việc: quá thời gian xử lý") from None
+    except worker.WorkerLost:
+        raise HTTPException(502, "Luồng việc bị gián đoạn khi đang xử lý — tải lại trang để xem trạng thái") from None
+    if got is not None:
+        return got
     try:
         proc = subprocess.run(
-            [workflows_python(), "-X", "utf8", str(cli)], input=payload, capture_output=True, text=True,
+            argv, input=payload, capture_output=True, text=True,
             encoding="utf-8", errors="replace", cwd=str(cli.parent), timeout=WF_TIMEOUT, env=env, check=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -182,17 +195,27 @@ def wf_call(op: str, **params) -> dict:
         raise HTTPException(504, "Luồng việc: quá thời gian xử lý") from None
     except OSError:
         raise HTTPException(503, "Không chạy được công cụ Luồng việc") from None
-    lines = (proc.stdout or "").strip().splitlines()
+    return proc.returncode, proc.stdout or ""
+
+
+def wf_call(op: str, **params) -> dict:
+    cli = workflows_cli()
+    payload = json.dumps({"op": op, **{k: v for k, v in params.items() if v is not None}}, ensure_ascii=False)
+    # The gateway's PYTHONPATH/PYTHONHOME belong to its own interpreter; the CLI runs on the venv.
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
+    env["PYTHONUTF8"] = "1"
+    returncode, stdout = _wf_run(op, cli, payload, env)
+    lines = (stdout or "").strip().splitlines()
     try:
         out = json.loads(lines[-1]) if lines else None
     except ValueError:
         out = None
     if not isinstance(out, dict):
-        out = {"error": f"Luồng việc lỗi (mã {proc.returncode})"} if proc.returncode else None
+        out = {"error": f"Luồng việc lỗi (mã {returncode})"} if returncode else None
         if out is None:
             raise HTTPException(502, "Luồng việc trả kết quả không hợp lệ")
-    if proc.returncode != 0 or "error" in out:
-        raise HTTPException(400, str(out.get("error") or f"Luồng việc lỗi (mã {proc.returncode})"))
+    if returncode != 0 or "error" in out:
+        raise HTTPException(400, str(out.get("error") or f"Luồng việc lỗi (mã {returncode})"))
     return out
 
 
