@@ -337,26 +337,45 @@ KANBAN_COMMENT_SCHEMA = _schema(
 KANBAN_ATTACH_SCHEMA = _schema(
     "kanban_attach",
     (
-        "Attach a file to a task by passing its bytes inline (base64). "
-        "Use for genuine file artifacts the next worker or a human should "
-        "be able to download — generated reports, images, exports. The "
-        "file is stored as a real attachment (not a comment link) under "
-        "the task's attachments dir, capped at 25 MB. Prefer "
-        "kanban_attach_url when you only have a URL."
+        "Attach a file to a task. Use for genuine file artifacts the next "
+        "worker or a human should be able to download — generated reports, "
+        "images, exports. The file is stored as a real attachment (not a "
+        "comment link) under the task's attachments dir, capped at 25 MB. "
+        "Pass exactly one source: ``path`` (a dispatcher-spawned worker "
+        "attaching a file it wrote in its own task workspace — preferred, "
+        "no size cost in the call) or ``content_base64`` (bytes inline). "
+        "The result carries attachment_id, filename, size and sha256. "
+        "Prefer kanban_attach_url when you only have a URL."
     ),
     {
         "task_id": _prop("string", _DESC_TASK_ID_DEFAULT),
+        "path": _prop("string", (
+                "Path of a regular file inside YOUR OWN task workspace "
+                "($HERMES_KANBAN_WORKSPACE); absolute or relative to it. "
+                "Only for a dispatcher-spawned worker attaching to its own "
+                "task; paths that resolve outside the workspace (``..``, "
+                "symlinks, junctions) are refused. Mutually exclusive with "
+                "content_base64."
+        )),
         "filename": _prop("string", (
                 "File name to store it under (e.g. 'report.pdf'). "
-                "Directory components are stripped; only the leaf is kept."
+                "Directory components are stripped; only the leaf is kept. "
+                "Required with content_base64; defaults to the file's own "
+                "name with path."
         )),
         "content_base64": {
             "type": "string",
-            "description": "The file contents, base64-encoded. Max 25 MB decoded.",
+            "description": (
+                "The file contents, base64-encoded. Max 25 MB decoded. "
+                "Mutually exclusive with path."
+            ),
         },
-        "content_type": _prop("string", "Optional MIME type (e.g. 'application/pdf')."),
+        "content_type": _prop("string", (
+                "Optional MIME type (e.g. 'application/pdf'). Guessed from "
+                "the file name when omitted with path."
+        )),
     },
-    ["filename", "content_base64"],
+    [],
 )
 
 KANBAN_ATTACH_URL_SCHEMA = _schema(

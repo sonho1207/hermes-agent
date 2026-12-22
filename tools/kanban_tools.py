@@ -1006,22 +1006,130 @@ def _handle_comment(args: dict, **kw) -> str:
         return _ok(task_id=tid, comment_id=cid)
 
 
-def _store_attachment(board, tid, filename, data, content_type) -> str:
+def _store_attachment(board, tid, filename, data, content_type, *, uploaded_by: str = "agent") -> str:
     """Store via ``kanban_db.store_attachment_bytes`` (shared size cap, per-task
-    dir, metadata row) so agent, dashboard, and CLI surfaces stay in lockstep."""
+    dir, metadata row) so agent, dashboard, and CLI surfaces stay in lockstep.
+    ``sha256`` and the stored (collision-free) ``filename`` let a worker cite the
+    exact blob in its card without a second read."""
+    import hashlib
     with _board(board) as (kb, conn):
         att_id = kb.store_attachment_bytes(
             conn, tid, str(filename), data,
-            content_type=content_type, uploaded_by="agent", board=board)
-        return _ok(task_id=tid, attachment_id=att_id, size=len(data))
+            content_type=content_type, uploaded_by=uploaded_by, board=board)
+        att = kb.get_attachment(conn, att_id)
+        return _ok(task_id=tid, attachment_id=att_id, size=len(data),
+                   sha256=hashlib.sha256(data).hexdigest(),
+                   filename=att.filename if att is not None else str(filename),
+                   content_type=content_type)
+
+
+def _has_arg(args: dict, name: str) -> bool:
+    value = args.get(name)
+    return value is not None and str(value).strip() != ""
+
+
+def _norm_key(p: str) -> str:
+    """Comparison key for containment: absolute, normalised, case-folded where the OS is."""
+    return os.path.normcase(os.path.normpath(os.path.abspath(p)))
+
+
+def _strictly_inside(child: str, root: str) -> bool:
+    child_key, root_key = _norm_key(child), _norm_key(root)
+    if child_key == root_key:
+        return False
+    try:
+        return os.path.commonpath([child_key, root_key]) == root_key
+    except ValueError:  # different drives on Windows
+        return False
+
+
+def _task_workspace_dir(kb, conn, tid: str, board: Optional[str]) -> str:
+    """The workspace the dispatcher handed this task's worker: ``tasks.workspace_path``
+    (persisted by the dispatcher after ``resolve_workspace``), else the scratch default
+    ``<workspaces_root>/<id>`` the dispatcher would resolve. Never creates anything."""
+    task = _existing_task(kb, conn, tid)
+    raw = (task.workspace_path or "").strip()
+    if raw:
+        ws = os.path.expanduser(raw)
+    elif (task.workspace_kind or "scratch") == "scratch":
+        ws = str(kb.workspaces_root(board=board) / tid)
+    else:
+        raise _Reject(f"kanban_attach: task {tid} has no resolved workspace; cannot attach by path")
+    _check(os.path.isabs(ws), f"kanban_attach: task {tid} workspace is not absolute: {ws!r}")
+    _check(os.path.isdir(ws), f"kanban_attach: task {tid} workspace does not exist: {ws}")
+    real_ws = os.path.normpath(os.path.realpath(ws))
+    # A workspace that is a filesystem root would turn "inside the workspace" into "anywhere".
+    _check(os.path.dirname(real_ws) != real_ws,
+           f"kanban_attach: task {tid} workspace {ws} is a filesystem root; path attach refused")
+    return ws
+
+
+def _read_workspace_file(tid: str, workspace: str, path_arg: str, max_bytes: int) -> tuple[bytes, str]:
+    """Bytes + leaf name of ``path_arg`` when it is a regular file strictly inside ``workspace``
+    both as spelled (no ``..`` escape) and after resolving symlinks/junctions (realpath)."""
+    raw = os.path.expanduser(str(path_arg).strip())
+    candidate = raw if os.path.isabs(raw) else os.path.join(workspace, raw)
+    outside = (f"kanban_attach: path {path_arg!r} is outside task {tid}'s workspace "
+               f"({workspace}); only files in your own workspace can be attached by path")
+    _check(_strictly_inside(candidate, workspace), outside)
+    real_ws = os.path.realpath(workspace)
+    real = os.path.realpath(candidate)
+    _check(_strictly_inside(real, real_ws), outside + " (it resolves through a link)")
+    import stat as _stat
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(real, flags)
+    except FileNotFoundError:
+        raise _Reject(f"kanban_attach: no such file in the workspace: {path_arg}")
+    except OSError as e:
+        raise _Reject(f"kanban_attach: cannot open {path_arg}: {e}")
+    with os.fdopen(fd, "rb") as fh:
+        st = os.fstat(fh.fileno())
+        _check(_stat.S_ISREG(st.st_mode), f"kanban_attach: {path_arg} is not a regular file")
+        _check(st.st_size <= max_bytes,
+               f"kanban_attach: {path_arg} is {st.st_size} bytes; attachment exceeds "
+               f"{max_bytes // (1024 * 1024)} MB limit")
+        # Re-check after open: a link swapped in between the checks and the open must not win.
+        _check(_strictly_inside(os.path.realpath(real), real_ws), outside)
+        data = fh.read(max_bytes + 1)
+    _check(len(data) <= max_bytes,
+           f"kanban_attach: {path_arg} grew past the {max_bytes // (1024 * 1024)} MB limit")
+    return data, os.path.basename(os.path.normpath(raw))
+
+
+def _attach_from_workspace(args: dict, tid: str) -> str:
+    """``kanban_attach path=...``: the worker's own task only, file inside its workspace."""
+    board = args.get("board")
+    _check(owned_kanban_task() == tid,
+           "kanban_attach: path is only for a dispatcher-spawned worker attaching a file from "
+           "its own task workspace; other callers pass content_base64 (or use the CLI "
+           "`hermes kanban attach`).")
+    with _board(board) as (kb, conn):
+        workspace = _task_workspace_dir(kb, conn, tid, board)
+        max_bytes = kb.KANBAN_ATTACHMENT_MAX_BYTES
+    data, leaf = _read_workspace_file(tid, workspace, str(args["path"]), max_bytes)
+    filename = str(args.get("filename") or "").strip() or leaf
+    import mimetypes
+    content_type = args.get("content_type") or mimetypes.guess_type(filename)[0]
+    # Same write path as the inline form; the uploader is the worker's profile (like
+    # ``hermes kanban attach``), never a caller-supplied name.
+    return _store_attachment(board, tid, filename, data, content_type,
+                             uploaded_by=_persisted_identity())
 
 
 @_kanban_handler("kanban_attach")
 def _handle_attach(args: dict, **kw) -> str:
-    """Attach an inline (base64) file to a task."""
+    """Attach a file to a task: a workspace ``path`` (own task only) or inline base64."""
     tid = _worker_guard("kanban_attach", args)
+    has_path, has_b64 = _has_arg(args, "path"), _has_arg(args, "content_base64")
+    _check(not (has_path and has_b64),
+           "kanban_attach: pass either path or content_base64, not both. Nothing changed.")
+    if has_path:
+        return _attach_from_workspace(args, tid)
     filename = _require_text(args, "filename")
-    content_b64 = _require_text(args, "content_base64")
+    content_b64 = _require_text(
+        args, "content_base64",
+        "content_base64 is required (or pass path= for a file in your own task workspace)")
     import base64
     import binascii
     try:
