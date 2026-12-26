@@ -100,7 +100,7 @@ def test_telegram(ledger, channel):
         await asyncio.gather(bridge.deliver_one(bot, route), bridge.deliver_one(bot, route))
         bot.send_message.assert_awaited_once()
         sent = bot.send_message.await_args.kwargs
-        assert sent["chat_id"] == founder and f"{APPROVALS}?id={key}" in sent["text"]
+        assert sent["chat_id"] == founder and "http" not in sent["text"]
         buttons = sent["reply_markup"].inline_keyboard[0]
         assert len(buttons) == 3 and all(len(x.callback_data.encode()) <= 64 for x in buttons)
         msg = NS(chat=NS(type="private", id=founder), message_id=73, from_user=NS(id=901))
@@ -171,7 +171,7 @@ def test_plugin_worker(ledger):
         event = asyncio.Event()
 
         async def sent(**kwargs):
-            assert kwargs["chat_id"] == FOUNDER and f"{APPROVALS}?id=" in kwargs["text"]
+            assert kwargs["chat_id"] == FOUNDER and "http" not in kwargs["text"]
             event.set()
             return NS(message_id=7)
 
@@ -254,12 +254,63 @@ def test_workflow_engine_requests_on_telegram(ledger):
         week = ledger.create_request("[wf:run_9b86012622a8:gui_1:w1] Duyệt tuần 1: Gửi email", "B", "default")
         assert await bridge.deliver_one(bot, route)
         sent = bot.send_message.await_args.kwargs
-        assert sent["chat_id"] == FOUNDER and "[wf:run_9b86012622a8:gui_1:w1]" in sent["text"]
+        assert sent["chat_id"] == FOUNDER and "Duyệt tuần 1: Gửi email" in sent["text"] and "[wf:" not in sent["text"]
         buttons = sent["reply_markup"].inline_keyboard[0]
         assert [b.callback_data for b in buttons] == [f"aura:{week['id']}:{a}" for a in ("approved", "rejected", "revision")]
         ledger.decide(week["id"], "approved", "", "telegram")
         assert await bridge.deliver_one(bot, route)
         assert bot.edit_message_text.await_args.kwargs["reply_markup"] is None
         bot.send_message.assert_awaited_once()
+
+    asyncio.run(exercise())
+
+
+def test_post_approval_shows_posts_not_link(ledger, tmp_path, monkeypatch):
+    """Founder 26/12/2026: a weekly post approval shows each post (image + full text) right before the
+    decision message with the buttons; no dashboard link, no '[wf:…]' prefix; edits send no new posts."""
+    from hermes_cli import aura_telegram as bridge
+
+    kdb = tmp_path / "kanban.db"
+    monkeypatch.setenv("HERMES_KANBAN_DB", str(kdb))
+    img = tmp_path / "a.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\n")
+    with sqlite3.connect(kdb) as db:
+        db.execute("CREATE TABLE tasks (id TEXT PRIMARY KEY, body TEXT)")
+        db.execute("CREATE TABLE task_attachments (id INTEGER PRIMARY KEY, task_id TEXT, filename TEXT, stored_path TEXT)")
+        db.execute("INSERT INTO tasks VALUES ('t_aaaa1111', ?)",
+                   ("Fanpage | Trang A\r\nBài 1/2 · 09:00 ngày 04/01/2027 · Duyệt = đăng đúng lịch\r\n"
+                    "Ảnh #7 · abc\r\n\r\n🌰 TIÊU ĐỀ\r\n\r\nThân bài.",))
+        db.execute("INSERT INTO tasks VALUES ('t_bbbb2222', 'Việc thường không phải bài')")
+        db.execute("INSERT INTO task_attachments VALUES (7, 't_aaaa1111', 'a.png', ?)", (str(img),))
+    db.close()
+    calls = []
+
+    async def send_photo(**kw):
+        calls.append(("photo", kw))
+
+    async def send_message(**kw):
+        calls.append(("text", kw))
+        return NS(message_id=90 + len(calls))
+
+    async def exercise():
+        route = _route()
+        bot = NS(id=901, send_photo=send_photo, send_message=send_message, edit_message_text=AsyncMock())
+        week = ledger.create_request("[wf:run_1:dang:w1] Duyệt đợt tuần 1: 1 bài Fanpage",
+                                     "Chiến dịch\n\n[t_aaaa1111] 09:00 04/01 · tiêu đề cũ · nội dung x\n[t_bbbb2222] khác",
+                                     "default")
+        assert await bridge.deliver_one(bot, route)
+        kinds = [k for k, _ in calls]
+        assert kinds == ["photo", "text", "text"]
+        assert calls[0][1]["caption"].startswith("Fanpage | Trang A\nBài 1/2 · 09:00")
+        assert calls[1][1]["text"] == "🌰 TIÊU ĐỀ\n\nThân bài."
+        card = calls[2][1]
+        assert card["reply_markup"] is not None and "http" not in card["text"] and "[wf:" not in card["text"]
+        assert "Bài 1/2 · 09:00 ngày 04/01/2027" in card["text"] and "tiêu đề cũ" not in card["text"]
+        with sqlite3.connect(ledger._path()) as db:
+            assert db.execute("SELECT message_id FROM requests WHERE id=?", (week["id"],)).fetchone()[0] == 93
+        db.close()
+        ledger.decide(week["id"], "approved", "", "telegram")
+        assert await bridge.deliver_one(bot, route)
+        assert len(calls) == 3 and bot.edit_message_text.await_args.kwargs["message_id"] == 93
 
     asyncio.run(exercise())

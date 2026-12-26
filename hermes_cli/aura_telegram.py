@@ -6,11 +6,14 @@ The request itself is the outbox. Reserve sends before transport. A send with
 unknown outcome stays 'sending' for manual reconciliation; edits are idempotent.
 """
 import asyncio
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
 import logging
+from pathlib import Path
 import re
+import sqlite3
 import time
 
 from hermes_constants import get_default_hermes_root, get_hermes_home
@@ -56,18 +59,75 @@ def _receipt(row, message_id):
                    (message_id, row["status"], row["id"]))
 
 
-def _card(row, route):
+_POST_HEADS = ("Fanpage | ", "Email | ", "Website | ")
+_CARD_RE = re.compile(r"^\[(t_[0-9a-f]{6,})\]", re.MULTILINE)
+_IMG_RE = re.compile(r"^Ảnh #(\d+)")
+
+
+def _posts(row):
+    """Post cards a request lists as '[t_x] …' lines (weekly/series approvals): page line, schedule
+    line, post text and image path, read from the card body the engine renders. Founder 26/12/2026:
+    the Telegram approval shows the posts themselves with the buttons, not a link."""
+    ids = list(dict.fromkeys(_CARD_RE.findall(row.get("body") or "")))
+    if not ids:
+        return []
+    from hermes_cli import kanban_db as kdb
+
+    path = kdb.kanban_db_path()
+    if not path.is_file():
+        return []
+    out = []
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+        for cid in ids:
+            found = db.execute("SELECT body FROM tasks WHERE id=?", (cid,)).fetchone()
+            lines = (found[0] if found and found[0] else "").replace("\r\n", "\n").split("\n")
+            if not lines[0].startswith(_POST_HEADS):
+                continue
+            image, start, meta = None, 1, ""
+            for i, line in enumerate(lines[1:4], 1):
+                match = _IMG_RE.match(line)
+                if match:
+                    att = db.execute("SELECT stored_path FROM task_attachments WHERE id=? AND task_id=?",
+                                     (int(match.group(1)), cid)).fetchone()
+                    if att and Path(att[0]).is_file():
+                        image = Path(att[0])
+                    start = i + 1
+                elif i == 1:
+                    meta = line.strip()
+            out.append(dict(card=cid, page=lines[0].strip(), meta=meta,
+                            text="\n".join(lines[start:]).strip(), image=image))
+    return out
+
+
+async def _send_posts(bot, route, posts):
+    for post in posts:
+        head = "\n".join(x for x in (post["page"], post["meta"]) if x)
+        if post["image"]:
+            photo = await asyncio.to_thread(post["image"].read_bytes)
+            await bot.send_photo(chat_id=route.founder_id, photo=photo, caption=head[:1024])
+        else:
+            post = dict(post, text=f"{head}\n\n{post['text']}")
+        await bot.send_message(chat_id=route.founder_id, text=(post["text"] or "(bài trống)")[:4000],
+                               parse_mode=None, disable_web_page_preview=True)
+
+
+def _card(row, route, posts=None):
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
     key = row["id"]
-    url = f"{route.approvals_url}?id={key}"
-    text = (f"AURASOFT OS • {_STATUS[row['status']]} • v{row['version']} • {row['profile'][:60]}\n"
-            f"{row['title'][:180]}\n{row['body'][:800]}\n")
+    title = re.sub(r"^\[wf:[^\]]*\]\s*", "", row["title"])[:180]
+    text = f"AURASOFT OS • {_STATUS[row['status']]} • v{row['version']} • {row['profile'][:60]}\n{title}\n"
+    if posts:
+        text += "".join(f"• {p['meta'] or p['card']}\n" for p in posts)
+        text += "Duyệt = đăng đúng các bài và ảnh ở trên, đúng giờ ghi trên từng bài.\n"
+    else:
+        text += f"{row['body'][:800]}\n"
     if row["filename"]:
         text += f"PDF: {row['filename'][:120]} • SHA-256: {row['sha256']}\n"
     if row["channel"]:
         text += f"{row['channel']}: {row['decision_note'][:300]}\n"
-    text += f"Xem đầy đủ: {url}\nChỉ ghi nhận quyết định, không tự gửi khách."
+    if not posts:
+        text += "Chỉ ghi nhận quyết định, không tự gửi khách."
     keyboard = None
     if row["status"] == "pending":
         keyboard = InlineKeyboardMarkup([[
@@ -86,8 +146,11 @@ async def deliver_one(bot, route):
         return False
     mid = row["message_id"]
     try:
-        card = _card(row, route)
+        posts = await asyncio.to_thread(_posts, row)
+        card = _card(row, route, posts)
         if mid is None:
+            if posts and row["status"] == "pending":
+                await _send_posts(bot, route, posts)
             mid = (await bot.send_message(**card)).message_id
         else:
             try:
